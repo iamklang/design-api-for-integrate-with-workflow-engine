@@ -1,0 +1,65 @@
+{
+  "expectations": [
+    {
+      "text": "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+      "passed": true,
+      "evidence": "exit=0, tests=77, failures+errors=0"
+    },
+    {
+      "text": "scripts/check_invariants.py reports 0 FAIL on the generated project",
+      "passed": false,
+      "evidence": "4 FAIL, 6 WARN, 9 PASS; FAIL  strict binding of action data (FAIL_ON_UNKNOWN_PROPERTIES)  Jackson 3 ignores unknow | FAIL  If-Match read and 428/412 mapped                            missing If-Match -> 428, | FAIL  Idempotency-Key read and 422 mapped                         same key + different pay | FAIL  ProblemDetail with stable type                              clients switch on the RF"
+    },
+    {
+      "text": "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+      "passed": true,
+      "evidence": "POST mappings with 'actions': ['/{id}/actions']"
+    },
+    {
+      "text": "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+      "passed": false,
+      "evidence": "no strict binding configuration found"
+    },
+    {
+      "text": "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+      "passed": false,
+      "evidence": "main maps 428/412: False, tests assert both: False"
+    },
+    {
+      "text": "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+      "passed": false,
+      "evidence": "main handles key+422: False, tests cover 422 and replay: False"
+    },
+    {
+      "text": "Responses include allowedActions derived from the current status (and the caller's role)",
+      "passed": true,
+      "evidence": "allowed/availableActions in main: True, in tests: True"
+    },
+    {
+      "text": "Errors are RFC 9457 problem details with a stable type URI",
+      "passed": false,
+      "evidence": "ProblemDetail: True, setType: False"
+    },
+    {
+      "text": "Camunda is called only after the business transaction commits (outbox/after-commit listener), never from inside a @Transactional use case",
+      "passed": true,
+      "evidence": "CamundaClient in ['CamundaWorkflowGateway.java'], in @Transactional classes [], after-commit listener True"
+    },
+    {
+      "text": "The test suite runs without a Camunda broker (client disabled or port mocked)",
+      "passed": true,
+      "evidence": "client disabled or port mocked in tests: True"
+    },
+    {
+      "text": "The business registration number is validated as exactly 13 digits",
+      "passed": true,
+      "evidence": "13-digit rule found: True"
+    }
+  ],
+  "summary": {
+    "passed": 6,
+    "failed": 5,
+    "total": 11,
+    "pass_rate": 0.545
+  }
+}

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+                  xmlns:modeler="http://camunda.org/schema/modeler/1.0"
+                  id="Definitions_MerchantOnboarding"
+                  targetNamespace="http://example.com/onboarding"
+                  exporter="hand-written" exporterVersion="1.0"
+                  modeler:executionPlatform="Camunda Cloud" modeler:executionPlatformVersion="8.10.0">
+
+  <bpmn:message id="Message_Submitted" name="merchant-onboarding-submitted" />
+  <bpmn:message id="Message_Rejected" name="merchant-onboarding-rejected">
+    <bpmn:extensionElements>
+      <zeebe:subscription correlationKey="=applicationId" />
+    </bpmn:extensionElements>
+  </bpmn:message>
+
+  <bpmn:process id="merchant-onboarding" name="Merchant onboarding" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Submitted" name="Application submitted">
+      <bpmn:outgoing>Flow_ToReview</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MED_Submitted" messageRef="Message_Submitted" />
+    </bpmn:startEvent>
+
+    <bpmn:userTask id="Task_Review" name="Review application">
+      <bpmn:extensionElements>
+        <zeebe:userTask />
+        <zeebe:assignmentDefinition candidateGroups="reviewers" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_ToReview</bpmn:incoming>
+      <bpmn:outgoing>Flow_ToApproved</bpmn:outgoing>
+    </bpmn:userTask>
+
+    <bpmn:boundaryEvent id="Boundary_Rejected" name="Rejected by reviewer" attachedToRef="Task_Review">
+      <bpmn:outgoing>Flow_ToRejected</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MED_Rejected" messageRef="Message_Rejected" />
+    </bpmn:boundaryEvent>
+
+    <bpmn:endEvent id="EndEvent_Approved" name="Approved">
+      <bpmn:incoming>Flow_ToApproved</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="EndEvent_Rejected" name="Rejected">
+      <bpmn:incoming>Flow_ToRejected</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <bpmn:sequenceFlow id="Flow_ToReview" sourceRef="StartEvent_Submitted" targetRef="Task_Review" />
+    <bpmn:sequenceFlow id="Flow_ToApproved" sourceRef="Task_Review" targetRef="EndEvent_Approved" />
+    <bpmn:sequenceFlow id="Flow_ToRejected" sourceRef="Boundary_Rejected" targetRef="EndEvent_Rejected" />
+  </bpmn:process>
+
+  <bpmndi:BPMNDiagram id="Diagram_MerchantOnboarding">
+    <bpmndi:BPMNPlane id="Plane_MerchantOnboarding" bpmnElement="merchant-onboarding">
+      <bpmndi:BPMNShape id="Shape_Start" bpmnElement="StartEvent_Submitted">
+        <dc:Bounds x="152" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Review" bpmnElement="Task_Review">
+        <dc:Bounds x="250" y="80" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Boundary" bpmnElement="Boundary_Rejected">
+        <dc:Bounds x="282" y="142" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Approved" bpmnElement="EndEvent_Approved">
+        <dc:Bounds x="412" y="102" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Rejected" bpmnElement="EndEvent_Rejected">
+        <dc:Bounds x="412" y="222" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_ToReview" bpmnElement="Flow_ToReview">
+        <di:waypoint x="188" y="120" />
+        <di:waypoint x="250" y="120" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_ToApproved" bpmnElement="Flow_ToApproved">
+        <di:waypoint x="350" y="120" />
+        <di:waypoint x="412" y="120" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_ToRejected" bpmnElement="Flow_ToRejected">
+        <di:waypoint x="300" y="178" />
+        <di:waypoint x="300" y="240" />
+        <di:waypoint x="412" y="240" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

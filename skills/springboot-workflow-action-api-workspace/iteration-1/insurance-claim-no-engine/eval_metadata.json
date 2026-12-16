@@ -1,0 +1,17 @@
+{
+  "eval_name": "insurance-claim-no-engine",
+  "prompt": "ช่วยทำ claim API บน spring boot 4.1.3 (java 21, maven, เครื่อง offline ใช้ mvn -o ได้ dependency มีใน ~/.m2) เป็น project ใหม่: status DRAFT -> SUBMITTED -> UNDER_REVIEW -> APPROVED หรือ REJECTED. claimant ทำ SUBMIT_CLAIM (policyNumber, incidentDate ต้องเป็นวันในอดีต, amount มากกว่า 0) และ ADD_EVIDENCE (fileIds) ได้ตอน DRAFT หรือ SUBMITTED. adjuster ทำ START_REVIEW, APPROVE (approvedAmount ไม่เกิน amount ที่ขอ) และ REJECT (reason). client ต้องรู้ว่าตอนนี้ทำ action อะไรได้บ้าง. ยังไม่มี workflow engine. ต้องกัน double submit จาก mobile ที่ retry และกัน lost update ตอนสอง adjuster แก้พร้อมกัน. เขียน test แล้วรันให้ผ่าน",
+  "assertions": [
+    "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+    "scripts/check_invariants.py reports 0 FAIL on the generated project",
+    "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+    "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+    "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+    "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+    "Responses include allowedActions derived from the current status (and the caller's role)",
+    "Errors are RFC 9457 problem details with a stable type URI",
+    "The project has no workflow-engine dependency (no Camunda/Zeebe)",
+    "APPROVE rejects approvedAmount greater than the claimed amount, and a test covers it",
+    "A test shows a stale or concurrent update is rejected (412 or optimistic lock) instead of overwriting"
+  ]
+}

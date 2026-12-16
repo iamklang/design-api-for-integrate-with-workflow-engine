@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:onboarding-test;DB_CLOSE_DELAY=-1
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+
+camunda:
+  client:
+    # no Camunda in tests: WorkflowGateway is replaced by a mock
+    enabled: false

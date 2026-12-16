@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: merchant-onboarding-with-camunda
+expected_outcome: |
+  A Boot 4.1.3 Maven project with one POST /{id}/actions endpoint taking {action, data}, per-action payload validation, per-action roles, If-Match/ETag and Idempotency-Key handling, RFC 9457 errors, Camunda notified only after commit for SUBMIT and REJECT, and a passing test suite run offline.

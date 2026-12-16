@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: merchant-onboarding
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update   # dev convenience; use Flyway/Liquibase migrations in real environments
+  datasource:
+    url: jdbc:h2:mem:onboarding;DB_CLOSE_DELAY=-1
+  modulith:
+    events:
+      # retry events whose Camunda call failed (or that were in flight during a crash) on next start
+      republish-outstanding-events-on-restart: true
+      completion-mode: update
+
+server:
+  # Camunda 8 Run / docker-compose exposes its REST API on 8080, so this app uses 8081
+  port: 8081
+
+camunda:
+  client:
+    mode: self-managed
+    rest-address: http://localhost:8080
+    grpc-address: http://localhost:26500
+
+onboarding:
+  workflow:
+    submitted-message: merchant-onboarding-submitted
+    rejected-message: merchant-onboarding-rejected
+    message-ttl: PT1H
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

@@ -1,0 +1,65 @@
+{
+  "expectations": [
+    {
+      "text": "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+      "passed": true,
+      "evidence": "exit=0, tests=35, failures+errors=0"
+    },
+    {
+      "text": "scripts/check_invariants.py reports 0 FAIL on the generated project",
+      "passed": false,
+      "evidence": "2 FAIL, 5 WARN, 8 PASS; FAIL  strict binding of action data (FAIL_ON_UNKNOWN_PROPERTIES)  Jackson 3 ignores unknow | FAIL  ProblemDetail with stable type                              clients switch on the RF"
+    },
+    {
+      "text": "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+      "passed": true,
+      "evidence": "POST mappings with 'actions': ['/{claimId}/actions']"
+    },
+    {
+      "text": "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+      "passed": false,
+      "evidence": "no strict binding configuration found"
+    },
+    {
+      "text": "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+      "passed": true,
+      "evidence": "main maps 428/412: True, tests assert both: True"
+    },
+    {
+      "text": "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+      "passed": true,
+      "evidence": "main handles key+422: True, tests cover 422 and replay: True"
+    },
+    {
+      "text": "Responses include allowedActions derived from the current status (and the caller's role)",
+      "passed": true,
+      "evidence": "allowed/availableActions in main: True, in tests: True"
+    },
+    {
+      "text": "Errors are RFC 9457 problem details with a stable type URI",
+      "passed": false,
+      "evidence": "ProblemDetail: True, setType: False"
+    },
+    {
+      "text": "The project has no workflow-engine dependency (no Camunda/Zeebe)",
+      "passed": true,
+      "evidence": "engine dependency in pom: False"
+    },
+    {
+      "text": "APPROVE rejects approvedAmount greater than the claimed amount, and a test covers it",
+      "passed": true,
+      "evidence": "rule in main: True, covered in tests: True"
+    },
+    {
+      "text": "A test shows a stale or concurrent update is rejected (412 or optimistic lock) instead of overwriting",
+      "passed": true,
+      "evidence": "stale/concurrent update asserted in tests: True"
+    }
+  ],
+  "summary": {
+    "passed": 8,
+    "failed": 3,
+    "total": 11,
+    "pass_rate": 0.727
+  }
+}

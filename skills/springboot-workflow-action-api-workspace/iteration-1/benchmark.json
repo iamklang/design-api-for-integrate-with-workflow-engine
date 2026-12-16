@@ -1,0 +1,367 @@
+{
+  "metadata": {
+    "skill_name": "springboot-workflow-action-api",
+    "skill_path": "<path/to/skill>",
+    "executor_model": "<model-name>",
+    "analyzer_model": "<model-name>",
+    "timestamp": "2026-12-16T13:32:35Z",
+    "evals_run": [
+      "insurance-claim-no-engine",
+      "merchant-onboarding-with-camunda"
+    ],
+    "runs_per_configuration": 1
+  },
+  "runs": [
+    {
+      "eval_id": "insurance-claim-no-engine",
+      "eval_name": "insurance-claim-no-engine",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1.0,
+        "passed": 11,
+        "failed": 0,
+        "total": 11,
+        "time_seconds": 281.2,
+        "tokens": 171811,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+          "passed": true,
+          "evidence": "exit=0, tests=36, failures+errors=0"
+        },
+        {
+          "text": "scripts/check_invariants.py reports 0 FAIL on the generated project",
+          "passed": true,
+          "evidence": "0 FAIL, 1 WARN, 15 PASS"
+        },
+        {
+          "text": "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+          "passed": true,
+          "evidence": "POST mappings with 'actions': ['/{id}/actions']"
+        },
+        {
+          "text": "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+          "passed": true,
+          "evidence": "FAIL_ON_UNKNOWN_PROPERTIES / ignoreUnknown=false found"
+        },
+        {
+          "text": "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+          "passed": true,
+          "evidence": "main maps 428/412: True, tests assert both: True"
+        },
+        {
+          "text": "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+          "passed": true,
+          "evidence": "main handles key+422: True, tests cover 422 and replay: True"
+        },
+        {
+          "text": "Responses include allowedActions derived from the current status (and the caller's role)",
+          "passed": true,
+          "evidence": "allowed/availableActions in main: True, in tests: True"
+        },
+        {
+          "text": "Errors are RFC 9457 problem details with a stable type URI",
+          "passed": true,
+          "evidence": "ProblemDetail: True, setType: True"
+        },
+        {
+          "text": "The project has no workflow-engine dependency (no Camunda/Zeebe)",
+          "passed": true,
+          "evidence": "engine dependency in pom: False"
+        },
+        {
+          "text": "APPROVE rejects approvedAmount greater than the claimed amount, and a test covers it",
+          "passed": true,
+          "evidence": "rule in main: True, covered in tests: True"
+        },
+        {
+          "text": "A test shows a stale or concurrent update is rejected (412 or optimistic lock) instead of overwriting",
+          "passed": true,
+          "evidence": "stale/concurrent update asserted in tests: True"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": "merchant-onboarding-with-camunda",
+      "eval_name": "merchant-onboarding-with-camunda",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1.0,
+        "passed": 11,
+        "failed": 0,
+        "total": 11,
+        "time_seconds": 280.4,
+        "tokens": 196030,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+          "passed": true,
+          "evidence": "exit=0, tests=53, failures+errors=0"
+        },
+        {
+          "text": "scripts/check_invariants.py reports 0 FAIL on the generated project",
+          "passed": true,
+          "evidence": "0 FAIL, 1 WARN, 18 PASS"
+        },
+        {
+          "text": "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+          "passed": true,
+          "evidence": "POST mappings with 'actions': ['/{id}/actions']"
+        },
+        {
+          "text": "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+          "passed": true,
+          "evidence": "FAIL_ON_UNKNOWN_PROPERTIES / ignoreUnknown=false found"
+        },
+        {
+          "text": "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+          "passed": true,
+          "evidence": "main maps 428/412: True, tests assert both: True"
+        },
+        {
+          "text": "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+          "passed": true,
+          "evidence": "main handles key+422: True, tests cover 422 and replay: True"
+        },
+        {
+          "text": "Responses include allowedActions derived from the current status (and the caller's role)",
+          "passed": true,
+          "evidence": "allowed/availableActions in main: True, in tests: True"
+        },
+        {
+          "text": "Errors are RFC 9457 problem details with a stable type URI",
+          "passed": true,
+          "evidence": "ProblemDetail: True, setType: True"
+        },
+        {
+          "text": "Camunda is called only after the business transaction commits (outbox/after-commit listener), never from inside a @Transactional use case",
+          "passed": true,
+          "evidence": "CamundaClient in ['CamundaWorkflowAdapter.java'], in @Transactional classes [], after-commit listener True"
+        },
+        {
+          "text": "The test suite runs without a Camunda broker (client disabled or port mocked)",
+          "passed": true,
+          "evidence": "client disabled or port mocked in tests: True"
+        },
+        {
+          "text": "The business registration number is validated as exactly 13 digits",
+          "passed": true,
+          "evidence": "13-digit rule found: True"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": "insurance-claim-no-engine",
+      "eval_name": "insurance-claim-no-engine",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.727,
+        "passed": 8,
+        "failed": 3,
+        "total": 11,
+        "time_seconds": 362.3,
+        "tokens": 117259,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+          "passed": true,
+          "evidence": "exit=0, tests=35, failures+errors=0"
+        },
+        {
+          "text": "scripts/check_invariants.py reports 0 FAIL on the generated project",
+          "passed": false,
+          "evidence": "2 FAIL, 5 WARN, 8 PASS; FAIL  strict binding of action data (FAIL_ON_UNKNOWN_PROPERTIES)  Jackson 3 ignores unknow | FAIL  ProblemDetail with stable type                              clients switch on the RF"
+        },
+        {
+          "text": "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+          "passed": true,
+          "evidence": "POST mappings with 'actions': ['/{claimId}/actions']"
+        },
+        {
+          "text": "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+          "passed": false,
+          "evidence": "no strict binding configuration found"
+        },
+        {
+          "text": "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+          "passed": true,
+          "evidence": "main maps 428/412: True, tests assert both: True"
+        },
+        {
+          "text": "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+          "passed": true,
+          "evidence": "main handles key+422: True, tests cover 422 and replay: True"
+        },
+        {
+          "text": "Responses include allowedActions derived from the current status (and the caller's role)",
+          "passed": true,
+          "evidence": "allowed/availableActions in main: True, in tests: True"
+        },
+        {
+          "text": "Errors are RFC 9457 problem details with a stable type URI",
+          "passed": false,
+          "evidence": "ProblemDetail: True, setType: False"
+        },
+        {
+          "text": "The project has no workflow-engine dependency (no Camunda/Zeebe)",
+          "passed": true,
+          "evidence": "engine dependency in pom: False"
+        },
+        {
+          "text": "APPROVE rejects approvedAmount greater than the claimed amount, and a test covers it",
+          "passed": true,
+          "evidence": "rule in main: True, covered in tests: True"
+        },
+        {
+          "text": "A test shows a stale or concurrent update is rejected (412 or optimistic lock) instead of overwriting",
+          "passed": true,
+          "evidence": "stale/concurrent update asserted in tests: True"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": "merchant-onboarding-with-camunda",
+      "eval_name": "merchant-onboarding-with-camunda",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.545,
+        "passed": 6,
+        "failed": 5,
+        "total": 11,
+        "time_seconds": 370.3,
+        "tokens": 149758,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+          "passed": true,
+          "evidence": "exit=0, tests=77, failures+errors=0"
+        },
+        {
+          "text": "scripts/check_invariants.py reports 0 FAIL on the generated project",
+          "passed": false,
+          "evidence": "4 FAIL, 6 WARN, 9 PASS; FAIL  strict binding of action data (FAIL_ON_UNKNOWN_PROPERTIES)  Jackson 3 ignores unknow | FAIL  If-Match read and 428/412 mapped                            missing If-Match -> 428, | FAIL  Idempotency-Key read and 422 mapped                         same key + different pay | FAIL  ProblemDetail with stable type                              clients switch on the RF"
+        },
+        {
+          "text": "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+          "passed": true,
+          "evidence": "POST mappings with 'actions': ['/{id}/actions']"
+        },
+        {
+          "text": "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+          "passed": false,
+          "evidence": "no strict binding configuration found"
+        },
+        {
+          "text": "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+          "passed": false,
+          "evidence": "main maps 428/412: False, tests assert both: False"
+        },
+        {
+          "text": "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+          "passed": false,
+          "evidence": "main handles key+422: False, tests cover 422 and replay: False"
+        },
+        {
+          "text": "Responses include allowedActions derived from the current status (and the caller's role)",
+          "passed": true,
+          "evidence": "allowed/availableActions in main: True, in tests: True"
+        },
+        {
+          "text": "Errors are RFC 9457 problem details with a stable type URI",
+          "passed": false,
+          "evidence": "ProblemDetail: True, setType: False"
+        },
+        {
+          "text": "Camunda is called only after the business transaction commits (outbox/after-commit listener), never from inside a @Transactional use case",
+          "passed": true,
+          "evidence": "CamundaClient in ['CamundaWorkflowGateway.java'], in @Transactional classes [], after-commit listener True"
+        },
+        {
+          "text": "The test suite runs without a Camunda broker (client disabled or port mocked)",
+          "passed": true,
+          "evidence": "client disabled or port mocked in tests: True"
+        },
+        {
+          "text": "The business registration number is validated as exactly 13 digits",
+          "passed": true,
+          "evidence": "13-digit rule found: True"
+        }
+      ],
+      "notes": []
+    }
+  ],
+  "run_summary": {
+    "with_skill": {
+      "pass_rate": {
+        "mean": 1.0,
+        "stddev": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "time_seconds": {
+        "mean": 280.8,
+        "stddev": 0.5657,
+        "min": 280.4,
+        "max": 281.2
+      },
+      "tokens": {
+        "mean": 183920.5,
+        "stddev": 17125.4191,
+        "min": 171811,
+        "max": 196030
+      }
+    },
+    "without_skill": {
+      "pass_rate": {
+        "mean": 0.636,
+        "stddev": 0.1287,
+        "min": 0.545,
+        "max": 0.727
+      },
+      "time_seconds": {
+        "mean": 366.3,
+        "stddev": 5.6569,
+        "min": 362.3,
+        "max": 370.3
+      },
+      "tokens": {
+        "mean": 133508.5,
+        "stddev": 22980.2633,
+        "min": 117259,
+        "max": 149758
+      }
+    },
+    "delta": {
+      "pass_rate": "+0.36",
+      "time_seconds": "-85.5",
+      "tokens": "+50412"
+    }
+  },
+  "notes": [
+    "Time and token figures cover only each run's last resumed segment: every run was interrupted (usage limit, machine sleep, timeout) and earlier segments were not recorded, so time/token deltas are not reliable.",
+    "One run per configuration per case (n=1); treat pass-rate stddev as indicative only.",
+    "Non-discriminating assertions (pass in both configurations): mvn test passes, single /actions endpoint, Camunda after commit, tests without broker, 13-digit registration, approvedAmount rule, stale update tested. They guard against regressions but don't show the skill's value.",
+    "Discriminating assertions: strict data binding and problem type URI failed in both baselines; If-Match 428/412 and Idempotency-Key 422 were missing entirely in the merchant baseline (it relied on @Version -> 409 only). The claim baseline returned 409 for a concurrent update that passed If-Match, where the skill gives 412.",
+    "Grader fixes during this iteration: test count now read from surefire XML (the .txt summary missed @Nested classes: merchant baseline has 77 tests, not 14); allowedActions assertion accepts availableActions too, since the name is a design choice.",
+    "The merchant with-skill run found a latent bug in the skill's reference project: Modulith JPA outbox serialized_event is VARCHAR(255) under Hibernate DDL. Fixed in the skill (orm.xml + regression test, measured fail-without/pass-with) and checker now WARNs when it is missing."
+  ]
+}

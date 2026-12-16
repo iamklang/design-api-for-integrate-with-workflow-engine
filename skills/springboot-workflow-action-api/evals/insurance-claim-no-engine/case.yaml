@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: insurance-claim-no-engine
+expected_outcome: |
+  A Boot 4.1.3 Maven project with a single actions endpoint, a transition table that also drives allowedActions per role, Idempotency-Key replay/422, If-Match 428/412 backed by @Version, the cross-field rule approvedAmount <= amount enforced, RFC 9457 errors, no workflow engine dependency, and a passing offline test suite.

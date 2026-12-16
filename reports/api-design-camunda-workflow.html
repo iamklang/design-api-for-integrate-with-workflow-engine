@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API design สำหรับ Camunda workflow</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column. Verdict → versions → resource → common endpoint → status → safety layers → Camunda 8 → errors → Spring Boot → conclusion → gaps. Wide tables and code scroll inside their own boxes. */
+:root {
+  --bg: #F3F6F7; --surface: #FFFFFF; --ink: #14212A; --muted: #566670;
+  --line: #D6DFE3; --line-strong: #B5C4CA;
+  --accent: #0E6A80; --accent-ink: #FFFFFF; --accent-soft: #DFEEF1;
+  --up: #1C7A43; --up-soft: #E1F2E7; --down: #B3372F; --down-soft: #F7E4E2; --unk: #8A5F0E; --unk-soft: #F5EBD6;
+  --code-bg: #EAF0F2;
+  --font-display: "Bai Jamjuree", "IBM Plex Sans Thai", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans Thai", "Noto Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E151A; --surface: #15212A; --ink: #E2EAEE; --muted: #93A4AE; --line: #263540; --line-strong: #37505D;
+    --accent: #5DBFD6; --accent-ink: #06222A; --accent-soft: #12303A;
+    --up: #5DCB8C; --up-soft: #12301E; --down: #F2867C; --down-soft: #3B1D1A; --unk: #E3B65C; --unk-soft: #342813;
+    --code-bg: #101A21; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E151A; --surface: #15212A; --ink: #E2EAEE; --muted: #93A4AE; --line: #263540; --line-strong: #37505D;
+  --accent: #5DBFD6; --accent-ink: #06222A; --accent-soft: #12303A;
+  --up: #5DCB8C; --up-soft: #12301E; --down: #F2867C; --down-soft: #3B1D1A; --unk: #E3B65C; --unk-soft: #342813;
+  --code-bg: #101A21; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.75; }
+.wrap {
+  max-width: 940px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 72px;
+  display: grid; gap: 56px;
+}
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.25; }
+h1 { font-size: clamp(2rem, 1.35rem + 2.6vw, 2.9rem); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; font-weight: 600; }
+h3 { font-size: 1.1rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+:not(pre) > code { background: var(--code-bg); padding: 0.05em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
+section { display: grid; gap: 18px; min-width: 0; scroll-margin-top: 16px; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.sec-head { display: grid; gap: 6px; }
+.sec-head .step { font-family: var(--font-mono); font-size: 0.8rem; color: var(--accent); letter-spacing: 0.05em; }
+.muted { color: var(--muted); }
+.small { font-size: 0.9rem; }
+
+header { display: grid; gap: 18px; }
+.lede { font-size: 1.15rem; max-width: 64ch; }
+.stamp { display: flex; flex-wrap: wrap; gap: 8px; }
+.stamp span { font-size: 0.82rem; border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.92rem; padding-top: 6px; border-top: 1px solid var(--line); }
+.toc a { text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+
+.triage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.triage > div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.triage h3 { display: flex; align-items: center; gap: 8px; }
+.triage ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.95rem; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.do { background: var(--accent); }
+.dot.warn { background: var(--unk); }
+.dot.no { background: var(--down); }
+
+.tag { display: inline-block; font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 0 8px; vertical-align: 0.12em; white-space: nowrap; border: 1px solid transparent; }
+.t-off { background: var(--up-soft); color: var(--up); }
+.t-blog { background: var(--unk-soft); color: var(--unk); }
+.t-inf { border-color: var(--line-strong); color: var(--muted); }
+
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; font-size: 0.82rem; color: var(--muted); background: var(--bg); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+tr.hl td { background: var(--accent-soft); }
+td .sub { display: block; font-size: 0.82rem; color: var(--muted); }
+
+.callout { border-left: 3px solid var(--unk); background: var(--unk-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; display: grid; gap: 6px; }
+.callout.fix { border-left-color: var(--accent); background: var(--accent-soft); }
+.callout.bad { border-left-color: var(--down); background: var(--down-soft); }
+
+pre { margin: 0; background: var(--code-bg); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; }
+pre .c { color: var(--muted); }
+
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.card .kind { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.card ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.95rem; }
+.big { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; }
+
+
+.steps { margin: 0; padding-left: 1.4em; display: grid; gap: 10px; }
+.steps li::marker { font-family: var(--font-mono); color: var(--accent); }
+.sources { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.92rem; }
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.cols > div { min-width: 0; display: grid; gap: 8px; align-content: start; }
+
+@media (max-width: 760px) {
+  .triage, .cols, .pair { grid-template-columns: minmax(0, 1fr); }
+  .inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) { .inputs { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.flow { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.flow li { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 0.86rem; display: grid; gap: 2px; align-content: start; flex: 1 1 130px; min-width: 0; }
+.flow li b { font-family: var(--font-display); font-size: 0.95rem; }
+.flow li.arr { flex: 0 0 auto; border: none; background: none; padding: 0; align-self: center; color: var(--muted); font-family: var(--font-mono); }
+.flow li.eng { border-color: var(--accent); background: var(--accent-soft); }
+.layers li { padding-left: 4px; }
+.layers li > b:first-child { font-family: var(--font-display); color: var(--accent); }
+.callout .lbl { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.callout p { max-width: none; }
+section > p, section > .callout { max-width: 74ch; }
+td code { overflow-wrap: anywhere; }
+.tbl table { min-width: 720px; }
+footer { border-top: 1px solid var(--line); padding-top: 16px; }
+@media print { body { background: #fff; } .toc { display: none; } .tbl, pre { overflow: visible; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">Workflow API · Camunda 8 · Spring Boot · ธันวาคม 2026</div>
+  <h1>ให้ business resource ถือสถานะ แล้วให้ Camunda ขับ orchestration</h1>
+  <p class="lede">ออกแบบ API รอบ <b>business resource หนึ่งตัว</b> เช่น <code>/loan-applications/{id}</code> แทนการเปิด engine ออกไปตรงๆ แต่ละ step มี <b>endpoint และ DTO ของตัวเอง</b> เช่น <code>PUT /loan-applications/{id}/income</code> ส่วน confirm และ cancel ให้เป็น action resource แยก เช่น <code>POST /loan-applications/{id}/confirmation</code> ทุก response คืน representation เดียวกัน คือ <code>status</code> + <code>currentStep</code> + <code>steps[]</code> + <b><code>allowedActions</code> ที่ server คำนวณให้</b> พร้อม <code>ETag</code> จาก <code>@Version</code> ของ aggregate ฝั่ง API ฝั่ง write บังคับ <code>If-Match</code> และใช้ <code>Idempotency-Key</code> กับ start และ confirm กฎข้อที่สำคัญที่สุดคือ <b>ห้าม client ถือ engine task ID</b> และ<b>ห้ามใช้ engine เป็นแหล่งเดียวของสถานะที่ API แสดง</b> เหตุผลคือใน Camunda 8 engine เป็น remote system ที่ไม่มี transaction ร่วมกับแอป และ read API ของมันเป็น eventually consistent (<a href="https://docs.camunda.io/docs/components/best-practices/development/dealing-with-problems-and-exceptions/" target="_blank" rel="noopener">Camunda: Deal with problems and exceptions</a>, <a href="https://docs.camunda.io/docs/apis-tools/orchestration-cluster-api-rest/orchestration-cluster-api-rest-data-fetching/" target="_blank" rel="noopener">Camunda REST data fetching</a>) รายงานนี้ครอบคลุมเฉพาะ <b>Camunda 8.10</b> ซึ่งใช้งานผ่าน <code>camunda-spring-boot-starter</code> ที่ bundle Spring Boot 4.1.x (<a href="https://docs.camunda.io/docs/apis-tools/camunda-spring-boot-starter/getting-started/" target="_blank" rel="noopener">Camunda Spring Boot Starter</a>) แหล่งอ้างอิงขัดกันในบางจุดที่สำคัญ เช่น invalid transition ควรเป็น 409 หรือ 400, ETag mismatch ควรเป็น 412 หรือ 409, และควรใช้ 422 หรือไม่ ดังนั้นทีมต้อง <b>เลือกตระกูล guideline หนึ่งตระกูลแล้วเขียนลงใน API contract</b> รายงานนี้ชี้ให้เห็นทุกจุดที่แหล่งขัดกัน</p>
+  <div class="stamp">
+    <span>Camunda 8.10</span><span>Spring Boot 4.1 / Java 21</span><span>Spring HATEOAS 3.1.2</span><span>RFC 9110 · 9457 · 6585</span>
+  </div>
+  <div class="triage">
+    <div>
+      <h3><span class="dot do"></span>ทำ</h3>
+      <ul>
+        <li>business resource เดียว + endpoint/DTO ต่อ step</li>
+        <li>common pipeline ข้างใน, contract แยกต่อ step</li>
+        <li><code>allowedActions</code> ที่ server คำนวณจาก transition table</li>
+        <li>strong ETag จาก <code>@Version</code> + บังคับ <code>If-Match</code></li>
+        <li><code>Idempotency-Key</code> บน start/confirm + business key UNIQUE</li>
+        <li>ตอบจาก projection ใน app DB</li>
+        <li>outbox ไป engine, <code>@JobWorker</code> ส่งผลกลับ</li>
+        <li>audit table append-only ใน app DB</li>
+      </ul>
+    </div>
+    <div>
+      <h3><span class="dot warn"></span>ระวัง</h3>
+      <ul>
+        <li>status code ที่แหล่งขัดกัน (409/400, 412/409, 422) ต้องเลือกแล้วเขียนลง contract</li>
+        <li>C8 read/search เป็น eventually consistent</li>
+        <li>job worker เป็น at-least-once → ต้อง idempotent</li>
+        <li>compensation ไม่รันใน child process (call activity)</li>
+        <li><code>Idempotency-Key</code> ยังเป็น draft-09</li>
+      </ul>
+    </div>
+    <div>
+      <h3><span class="dot no"></span>อย่าทำ</h3>
+      <ul>
+        <li>เปิด engine task ID / <code>POST /tasks/{id}/complete</code></li>
+        <li>mirror BPMN activity ID มาเป็น status</li>
+        <li>ใช้ BPMN element id เป็น <code>{step}</code> ใน endpoint แบบ generic</li>
+        <li>ใช้ <code>awaitCompletion</code> กับ wizard หลาย step</li>
+        <li>query Camunda เพื่อคำนวณ <code>allowedActions</code> ใน request เดียวกัน</li>
+        <li>คิดว่า <code>@Transactional</code> rollback ย้อนคำสั่งไป engine ได้</li>
+        <li>ใช้ Spring Statemachine (ไม่ maintain แล้ว)</li>
+        <li>ส่ง incident message / stack trace ให้ client</li>
+        <li>ใช้ 425 สำหรับ step ที่ยัง process อยู่</li>
+      </ul>
+    </div>
+  </div>
+  <p class="small muted">ป้ายที่มา: <span class="tag t-off">Official</span> spec, RFC หรือ guideline ทางการ (Camunda, Spring, IETF, Zalando, Google AIP, Azure) · <span class="tag t-blog">Vendor/Blog</span> ตัวอย่าง API จริง, blog, forum, community repo · <span class="tag t-inf">Inference</span> ข้อสรุปของผู้เขียนที่ประกอบจากหลายแหล่ง</p>
+  <nav class="toc" aria-label="สารบัญ">
+    <a href="#versions">เวอร์ชัน</a>
+    <a href="#resource">Resource + endpoint</a>
+    <a href="#common">Common endpoint</a>
+    <a href="#status">Status + allowedActions</a>
+    <a href="#safety">Validation · idempotency · ETag</a>
+    <a href="#engine">Camunda 8</a>
+    <a href="#errors">Error · compensation · audit</a>
+    <a href="#spring">Spring Boot</a>
+    <a href="#conclusion">สรุป</a>
+    <a href="#gaps">Open questions</a>
+  </nav>
+</header>
+
+<section id="versions">
+<div class="sec-head"><span class="step">01 · เวอร์ชัน</span><h2>วิธีอ่านรายงาน และเวอร์ชันที่ใช้อ้างอิง (ณ ธันวาคม 2026)</h2></div>
+<p>รายงานติดป้ายกำกับทุกข้อความเพื่อแยกน้ำหนักของหลักฐาน <b><span class="tag t-off">Official</span></b> คือ spec, RFC หรือ guideline ที่เผยแพร่เป็นทางการ ได้แก่ Camunda docs, Spring docs, IETF RFC/draft, Zalando, Google AIP และ Microsoft Azure guidelines <b><span class="tag t-blog">Vendor/Blog</span></b> คือตัวอย่างจาก API จริง (Stripe, PayPal), blog ของ Camunda/Spring หรือ community repo และ forum ซึ่งเป็นหลักฐานว่ามีคนทำจริง แต่ไม่ใช่กฎ <b><span class="tag t-inf">Inference</span></b> คือข้อสรุปหรือข้อแนะนำของผู้เขียนที่ประกอบขึ้นจากแหล่งข้างต้น</p>
+<div class="tbl"><table>
+<thead><tr><th>Component</th><th>สถานะ ณ ธ.ค. 2026</th><th>แหล่ง</th></tr></thead>
+<tbody>
+<tr><td>Camunda 8.10</td><td>GA วันที่ 13 ต.ค. 2026, standard maintenance ถึง 11 เม.ย. 2028 ส่วน 8.11 ยัง "unreleased"</td><td><a href="https://docs.camunda.io/docs/reference/announcements-release-notes/8100/8100-announcements/" target="_blank" rel="noopener">8.10 announcements</a>, <a href="https://docs.camunda.io/docs/components/concepts/process-instance-creation/" target="_blank" rel="noopener">docs version selector</a></td></tr>
+<tr><td>Camunda 8.10 breaking</td><td>ถอด Operate API และ Tasklist API (v1) ออกแล้ว ให้ใช้ Orchestration Cluster REST API <b>v2</b> แทน และถอด Zeebe Process Test ให้ใช้ Camunda Process Test แทน</td><td><a href="https://docs.camunda.io/docs/reference/announcements-release-notes/8100/8100-announcements/" target="_blank" rel="noopener">8.10 announcements</a></td></tr>
+<tr><td><code>camunda-spring-boot-starter</code> 8.10.x</td><td>bundle <b>Spring Boot 4.1.x</b> และใช้กับ 4.2.x ได้, JDK 17+, ใช้ REST เป็น protocol default</td><td><a href="https://docs.camunda.io/docs/apis-tools/camunda-spring-boot-starter/getting-started/" target="_blank" rel="noopener">Starter getting started</a></td></tr>
+<tr><td>Spring HATEOAS</td><td>3.1.2 (2026-08-21) ต้องใช้ Jackson 3</td><td><a href="https://docs.spring.io/spring-hateoas/docs/current/reference/html/" target="_blank" rel="noopener">Spring HATEOAS reference</a>, <a href="https://spring.io/blog/2025/10/07/introducing-jackson-3-support-in-spring/" target="_blank" rel="noopener">Spring blog: Jackson 3</a></td></tr>
+<tr><td>Spring Modulith</td><td>2.2.0</td><td><a href="https://docs.spring.io/spring-modulith/reference/events.html" target="_blank" rel="noopener">Spring Modulith events</a></td></tr>
+<tr><td>springdoc-openapi</td><td>Boot 4 ต้องใช้ v3 (เอกสารอ้าง 3.3.0)</td><td><a href="https://springdoc.org/" target="_blank" rel="noopener">springdoc.org</a></td></tr>
+<tr><td>Spring Statemachine</td><td><b>no longer maintained</b></td><td><a href="https://github.com/spring-projects/spring-statemachine" target="_blank" rel="noopener">spring-statemachine README</a></td></tr>
+<tr><td><code>Idempotency-Key</code> header</td><td><b>ยังเป็น Internet-Draft</b> คือ draft-ietf-httpapi-idempotency-key-header-09 (21 พ.ย. 2026, หมดอายุ 25 พ.ค. 2027) ยังไม่เป็น RFC</td><td><a href="https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/" target="_blank" rel="noopener">Datatracker</a></td></tr>
+<tr><td>Problem Details</td><td>RFC 9457 (obsoletes RFC 7807)</td><td><a href="https://www.rfc-editor.org/rfc/rfc9457.html#appendix-D" target="_blank" rel="noopener">RFC 9457</a></td></tr>
+</tbody></table></div>
+</section>
+<section id="resource">
+<div class="sec-head"><span class="step">02 · Resource + endpoint</span><h2>หนึ่ง business resource, หนึ่ง endpoint ต่อ step และไม่มี task ID หลุดออกไป</h2></div>
+<div class="callout fix"><span class="lbl">ข้อแนะนำ</span><p>ใช้ business resource เป็นศูนย์กลาง แต่ละ step เป็น sub-resource คำนามที่มี schema ของตัวเอง ส่วน confirm และ cancel เป็น action resource แยก ห้ามเปิด <code>POST /tasks/{taskId}/complete</code> แบบ generic ให้ client</p></div>
+<h3>guideline แบ่งเป็นสองค่าย แต่เห็นตรงกันว่า business resource ต้องเป็นศูนย์กลาง</h3>
+<p><b><span class="tag t-off">Official</span></b> Google และ Azure อนุญาต custom method แบบ <code>POST /things/{id}:verb</code> Google ไปไกลกว่านั้นด้วยการกำหนดว่า state ต้องเปลี่ยนผ่าน transition method เท่านั้น "should not be updated through an update method" (<a href="https://google.aip.dev/216" target="_blank" rel="noopener">AIP-216</a>) และ path ของ resource-based custom method ต้องมี <code>name</code> เป็นตัวแปรเดียว (<a href="https://google.aip.dev/136" target="_blank" rel="noopener">AIP-136</a>) Azure กำหนดว่า action ต้องใช้ POST และชื่อต้องเป็นคำกริยา โดยห้ามใช้ action แทน CRUD ที่ใช้ได้อยู่แล้ว (<a href="https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md" target="_blank" rel="noopener">Azure Guidelines</a>) Zalando อยู่อีกฝั่ง <b>#141 MUST keep URLs verb-free</b> และให้คิด action เป็น "letter box" คำนาม (<a href="https://opensource.zalando.com/restful-api-guidelines/#141" target="_blank" rel="noopener">Zalando #141</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#138" target="_blank" rel="noopener">#138</a>) พร้อม <b>#139 SHOULD model complete business processes</b> เพื่อตัด "implicit invisible dependencies" และไม่ให้ API กลายเป็น wrapper บางๆ ที่โยน business logic ไปให้ client (<a href="https://opensource.zalando.com/restful-api-guidelines/#139" target="_blank" rel="noopener">Zalando #139</a>) <b><span class="tag t-blog">Vendor/Blog</span></b> PayPal และ Stripe ใช้ verb sub-path ที่ไม่มี colon เช่น <code>POST /v2/checkout/orders/{id}/capture</code> (<a href="https://developer.paypal.com/api/orders/v2/" target="_blank" rel="noopener">PayPal Orders v2</a>, <a href="https://docs.stripe.com/api/payment_intents/confirm" target="_blank" rel="noopener">Stripe confirm</a>)</p>
+<p><b><span class="tag t-inf">Inference</span></b> ทั้งสองค่ายพาไปที่ข้อสรุปเดียวกัน คือ resource ต้องชื่อตามธุรกิจ ไม่ใช่ตาม engine anti-pattern ตัวจริงคือ <b>การผสมสไตล์</b> ภายในองค์กรเดียว รายงานนี้ใช้สไตล์ Zalando (คำนาม) เป็นค่า default ด้วยเหตุผลเชิงปฏิบัติ คือ <code>:</code> ใน path ต้องระวังเป็นพิเศษทั้งใน framework และ API gateway (<a href="https://google.aip.dev/136" target="_blank" rel="noopener">AIP-136</a> ระบุ syntax นี้, Azure เองก็ห้ามใช้ <code>:</code> ใน resource id เพื่อกันชน) ถ้าองค์กรใช้ Google AIP อยู่แล้ว ให้สลับเป็น <code>:confirm</code> ได้ทันที</p>
+<h3>ตาราง endpoint ที่แนะนำ</h3>
+<div class="tbl"><table>
+<thead><tr><th>Method + path</th><th>ใช้ทำอะไร</th><th>Request headers</th><th>Success</th><th>หมายเหตุ</th></tr></thead>
+<tbody>
+<tr><td><code>POST /loan-applications</code></td><td>start process</td><td><code>Idempotency-Key</code> (required)</td><td><b>201</b> + <code>Location</code> + <code>ETag</code> + body</td><td>ใช้ 202 + <code>Location</code> เฉพาะกรณีที่การสร้างเป็น async จริงๆ</td></tr>
+<tr><td><code>GET /loan-applications/{id}</code></td><td>อ่านสถานะ + allowed actions</td><td><code>If-None-Match</code> (optional)</td><td>200 + <code>ETag</code> / 304</td><td>resource นี้ทำหน้าที่ status monitor ไปด้วย</td></tr>
+<tr><td><code>PUT /loan-applications/{id}/personal-info</code></td><td>submit/แก้ step 1</td><td><code>If-Match</code> (required)</td><td>200 + <code>ETag</code> ใหม่ + <code>Application</code> representation</td><td>PUT เป็น idempotent อยู่แล้วต่อ version</td></tr>
+<tr><td><code>PUT /loan-applications/{id}/income</code></td><td>submit/แก้ step 2</td><td><code>If-Match</code></td><td>200</td><td>DTO แยกของ step นี้</td></tr>
+<tr><td><code>PUT /loan-applications/{id}/documents</code></td><td>submit step 3</td><td><code>If-Match</code></td><td>200</td><td></td></tr>
+<tr><td><code>GET /loan-applications/{id}/income</code></td><td>อ่านข้อมูล step คืน</td><td>—</td><td>200</td><td>sub-resource อ่านคืนได้ (Zalando #143)</td></tr>
+<tr><td><code>POST /loan-applications/{id}/confirmation</code></td><td>final confirm</td><td><code>If-Match</code> + <code>Idempotency-Key</code></td><td><b>200</b> (sync) หรือ <b>202</b> (มี back-office งานยาวต่อ)</td><td>สไตล์ Google: <code>POST /loan-applications/{id}:confirm</code></td></tr>
+<tr><td><code>POST /loan-applications/{id}/cancellation</code></td><td>ยกเลิก/ถอน</td><td><code>If-Match</code> + <code>Idempotency-Key</code></td><td>202 + <code>status: CANCELLING</code></td><td>ส่งเป็น message ไปให้ BPMN จัดการ compensation (ดูหัวข้อ error)</td></tr>
+<tr><td><code>GET /loan-applications/{id}/history</code></td><td>audit trail ฝั่งธุรกิจ</td><td>—</td><td>200</td><td>อ่านจากตาราง audit ใน app DB ไม่ใช่จาก engine</td></tr>
+</tbody></table></div>
+<p><b><span class="tag t-off">Official</span></b> ที่มาของรูปแบบนี้มีดังนี้ create ด้วย POST ควรคืน 201 + <code>Location</code> และ create แบบ async ควรคืน 202 (<a href="https://opensource.zalando.com/restful-api-guidelines/#148" target="_blank" rel="noopener">Zalando #148</a>) sub-resource ระบุด้วย path segment และใช้ nesting เฉพาะเมื่อ sub-resource อยู่นอก parent ไม่ได้ โดยลึกไม่เกิน 3 ชั้น (<a href="https://opensource.zalando.com/restful-api-guidelines/#143" target="_blank" rel="noopener">Zalando #143</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#145" target="_blank" rel="noopener">#145</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#147" target="_blank" rel="noopener">#147</a>) transition method ควรคืน "the resource itself" (<a href="https://google.aip.dev/216" target="_blank" rel="noopener">AIP-216</a>)</p>
+<h3>ทำไมต้องแยก endpoint ต่อ step แทน <code>POST /steps/{stepName}</code></h3>
+<p><b><span class="tag t-off">Official</span></b> ใน OpenAPI 3.1.1 <code>discriminator</code> เป็นแค่ "hint" และ "MUST NOT change the validation outcome" ส่วน property ที่ใช้แยกประเภทต้องเป็น required ไม่อย่างนั้นพฤติกรรมจะ undefined (<a href="https://spec.openapis.org/oas/v3.1.1.html#discriminator-object" target="_blank" rel="noopener">OAS 3.1.1 Discriminator</a>) Google ให้ custom method แต่ละตัวมี request message ของตัวเอง (<a href="https://google.aip.dev/136" target="_blank" rel="noopener">AIP-136</a>) <b><span class="tag t-blog">Vendor/Blog</span></b> springdoc 3.x เปิด polymorphic converter เป็น default และสร้าง <code>oneOf</code> ให้ แต่มีประวัติ issue เรื่อง <code>@JsonSubTypes</code> ได้ <code>allOf</code> แทน <code>oneOf</code> หรือได้ <code>oneOf</code>/<code>allOf</code> ซ้อนกันไม่รู้จบ ทั้งสอง issue ถูกปิดไปแล้วโดยไม่ได้แก้ในโค้ด (#3103 ปิดเมื่อ ต.ค. 2025 ติดป้าย invalid ส่วน #2655 ปิดเมื่อ ก.ย. 2024 ติดป้าย not reproducible ทั้งที่ยังมีคนรายงานว่าเจอใน 2.6.0) (<a href="https://github.com/springdoc/springdoc-openapi/issues/3103" target="_blank" rel="noopener">springdoc #3103</a>, <a href="https://github.com/springdoc/springdoc-openapi/issues/2655" target="_blank" rel="noopener">#2655</a>) จึงควร spike ดู <code>/v3/api-docs</code> ที่ได้จริงก่อนใช้ <b><span class="tag t-inf">Inference</span></b> ถ้าทำ endpoint เดียวแบบ polymorphic, spec จะผูก "<code>{stepName}</code> ใน path" กับ "type ของ body" ไม่ได้ server ต้อง cross-check เอง, codegen ฝั่ง client จะไม่เสถียร และ HAL-FORMS อธิบาย union ไม่ได้ ดังนั้น <b>ใช้ endpoint ต่อ step เป็น default</b> และเลือก <code>oneOf</code> + discriminator เฉพาะเมื่อ step เป็น dynamic ที่ config ได้ตอน runtime จริงๆ</p>
+<h3>เหตุผลที่ห้ามเปิด engine task ID ออกไป</h3>
+<p><b><span class="tag t-blog">Vendor/Blog</span></b> task ID ของ Camunda ถูกสร้างตอน runtime เมื่อ token มาถึง task จึง derive จาก model ไม่ได้ (<a href="https://forum.camunda.io/t/getting-task-id-error-task-with-given-id-cant-be-found-task-is-null/29253" target="_blank" rel="noopener">Camunda forum</a>) และ community แนะนำให้หา task ฝั่ง server จาก process instance + task name (<a href="https://forum.camunda.io/t/rest-call-current-task-id/13573" target="_blank" rel="noopener">Camunda forum</a>) Bernd Rücker (Camunda) เตือนว่า internal ID ของ engine unique แค่ภายใน engine เดียว (<a href="https://dev.to/camunda/drafting-your-camunda-cloud-architecture-connecting-the-workflow-engine-with-your-world-5110" target="_blank" rel="noopener">DEV: Drafting your Camunda Cloud architecture</a>) <b><span class="tag t-off">Official</span></b> Zalando ตั้งหลัก "abstraction from implementation aspects" ไว้ใน API First (<a href="https://opensource.zalando.com/restful-api-guidelines/" target="_blank" rel="noopener">Zalando guidelines</a>) <b><span class="tag t-inf">Inference</span></b> ผลที่ตามมาเมื่อเปิด task ID มีสี่ข้อ ข้อแรก ID เปลี่ยนทุกครั้งที่ token วนกลับเข้า task (rework/loop) ทำให้ client bookmark ไม่ได้ ข้อสอง refactor BPMN เช่น split หรือ merge task หรือเปลี่ยน user task เป็น message event จะกลายเป็น breaking change ของ API ข้อสาม payload กลายเป็น <code>variables</code> map ที่ไม่มี type ข้อสี่ authorization ต้องไปทำราย task แทนที่จะทำราย business step ทางที่ถูกคือให้ facade แปลง <code>(applicationId, step)</code> ไปเป็น task หรือ message ปัจจุบันเองฝั่ง server</p>
+<div class="callout"><span class="lbl">กฎตัดสินใจ</span><p>ถ้า client ต้องรู้ชื่อ BPMN element หรือ task key เพื่อทำงานต่อได้ แปลว่า API รั่ว ให้ย้ายการ mapping ไปไว้หลัง facade</p></div>
+</section>
+<section id="common">
+<div class="sec-head"><span class="step">03 · Common endpoint</span><h2>Endpoint แบบ common สำหรับหลาย state: common ข้างใน ไม่ใช่ใน contract</h2></div>
+<div class="callout fix"><span class="lbl">ข้อแนะนำ</span><p>ทำได้ แต่ให้ความเป็น "common" อยู่<b>ข้างในโค้ด</b> ไม่ใช่ใน API contract contract ที่ client เห็นยังคงเป็น endpoint ต่อ step เพราะแต่ละ step มี payload type ของตัวเอง ส่วนข้างในให้ทุก endpoint วิ่งเข้า pipeline เดียวกัน คือ <code>SubmitStep(id, step, payload)</code> ที่มี registry ของ handler ต่อ step วิธีนี้ได้ทั้งความชัดของ contract และไม่ต้องเขียนโค้ดซ้ำ ข้อยกเว้นมีกรณีเดียว คือ step เป็น dynamic ที่ business ตั้งค่าได้เองตอน runtime</p></div>
+<h3>คำว่า "common" มีสามระดับ</h3>
+<div class="tbl"><table>
+<thead><tr><th>ระดับ</th><th>รูปแบบ</th><th>ข้อสรุป</th></tr></thead>
+<tbody>
+<tr><td>A. common route ใน resource เดียว</td><td><code>PUT /loan-applications/{id}/steps/{step}</code></td><td>ทำได้ แต่เสียความชัดของ type</td></tr>
+<tr><td>B. common action endpoint (command style)</td><td><code>POST /loan-applications/{id}/actions</code> พร้อม body <code>{ "action": "SUBMIT_INCOME", "data": {...} }</code></td><td>พอใช้ได้กับ BFF ภายในที่ทีมเดียวดูแล</td></tr>
+<tr><td>C. generic engine endpoint</td><td><code>POST /tasks/{taskId}/complete</code> ที่รับ <code>variables</code> map</td><td><b>ไม่แนะนำ</b> ไม่มี guideline ใดรองรับสำหรับ business API</td></tr>
+</tbody></table></div>
+<h3>หลักฐานจาก spec และ guideline</h3>
+<p><b><span class="tag t-off">Official</span></b> ถ้าใช้ endpoint เดียวรับหลาย payload ต้องใช้ <code>oneOf</code> คู่กับ <code>discriminator</code> แต่ OpenAPI 3.1.1 ระบุว่า discriminator "gives a hint" และ "MUST NOT change the validation outcome" ใช้ได้เฉพาะกับ <code>oneOf</code>/<code>anyOf</code>/<code>allOf</code> และค่าที่ใช้เลือก schema มาจาก property ใน payload เท่านั้น spec จึงไม่มีวิธีผูกค่า <code>{step}</code> ใน path เข้ากับ schema ของ body (<a href="https://spec.openapis.org/oas/v3.1.1.html#discriminator-object" target="_blank" rel="noopener">OAS 3.1.1 §4.8.25</a>, <a href="https://spec.openapis.org/oas/v3.1.1.html#options-for-mapping-values-to-schemas" target="_blank" rel="noopener">§4.8.25.3</a>) Google กำหนดว่า resource-based custom method ต้องมี path variable ชื่อ <code>name</code> "and be the only variable in the URI path" ดังนั้น segment <code>{step}</code> ที่เปลี่ยนค่าได้จึงขัดกับ AIP และ custom method แต่ละตัว <b>ควร</b> (should) มี request message ของตัวเอง (<a href="https://google.aip.dev/136" target="_blank" rel="noopener">AIP-136</a>) Azure ยอมรับ polymorphism โดยกำหนด <b>DO</b> ให้มี discriminator field (<a href="https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md#json-use-discriminator-for-polymorphism" target="_blank" rel="noopener">json-use-discriminator-for-polymorphism</a>) และ <b>SHOULD</b> ให้เป็น extensible enum (<a href="https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md#json-polymorphism-kind-extensible" target="_blank" rel="noopener">json-polymorphism-kind-extensible</a>) ส่วนชื่อ <code>kind</code> เป็นแค่คำแนะนำจาก naming guideline ไม่ใช่กฎ Spring HATEOAS 3.1.2 สร้าง HAL-FORMS template จาก request body type ของ controller method เป็นรายการ <code>properties</code> แบบแบน และดึง <code>required</code>/<code>regex</code>/<code>min</code>/<code>max</code> มาจาก Bean Validation (<a href="https://docs.spring.io/spring-hateoas/docs/current/reference/html/" target="_blank" rel="noopener">Spring HATEOAS reference §4.2</a>) เอกสารไม่ได้พูดถึง request body แบบ polymorphic เลย <b><span class="tag t-inf">Inference</span></b> ดังนั้น template เดียวน่าจะอธิบาย payload ได้แค่แบบเดียว ข้อนี้ยังไม่ได้ยืนยันกับ HAL-FORMS spec ต้นฉบับเพราะเปิดหน้า spec ไม่ได้ (TLS error) <b><span class="tag t-blog">Vendor/Blog</span></b> springdoc มีประวัติ issue เรื่อง <code>@JsonSubTypes</code> + <code>oneOf</code> ซึ่งปิดไปแล้วโดยไม่ได้แก้ในโค้ด (<a href="https://github.com/springdoc/springdoc-openapi/issues/3103" target="_blank" rel="noopener">springdoc #3103</a>, <a href="https://github.com/springdoc/springdoc-openapi/issues/2655" target="_blank" rel="noopener">#2655</a>) ดังนั้นต้อง spike ก่อนใช้</p>
+<h3>ผลที่ตามมาถ้าทำ endpoint แบบ generic</h3>
+<div class="tbl"><table>
+<thead><tr><th>ผลกระทบ</th><th>A: <code>{step}</code> อยู่ใน path</th><th>B: action อยู่ใน body</th><th>หลักฐาน</th></tr></thead>
+<tbody>
+<tr><td>Contract อ่อนลง</td><td>body เป็น <code>oneOf</code> และผูกกับ <code>{step}</code> ไม่ได้</td><td>body เป็น <code>oneOf</code></td><td><span class="tag t-off">Official</span> <a href="https://spec.openapis.org/oas/v3.1.1.html#options-for-mapping-values-to-schemas" target="_blank" rel="noopener">OAS §4.8.25.3</a> ส่วนผลต่อ codegen เป็น <span class="tag t-inf">Inference</span></td></tr>
+<tr><td>Server ต้อง cross-check เอง</td><td>ต้องเทียบ <code>{step}</code> กับ type ของ body ถ้าไม่ตรงตอบ 400/422 ถ้าไม่มี step นั้นตอบ 404</td><td>dispatch ตาม <code>action</code> ใน body ถ้าไม่รู้จัก action ตอบ 400/422</td><td><span class="tag t-inf">Inference</span></td></tr>
+<tr><td>Gateway (Apigee)</td><td><b>ยังทำได้</b> โดยใช้ <code>MatchesPath "/loan-applications/*/steps/income"</code> คู่กับ <code>request.verb</code> ให้ policy แยกต่อ step (<code>*</code> แทนหนึ่ง path element)</td><td>ต้องใช้ ExtractVariables ดึงค่าด้วย JSONPath ก่อน ซึ่งทำงานเฉพาะเมื่อ <code>Content-Type</code> เป็น <code>application/json</code> และต้องวางไว้ก่อน policy ที่อ่านค่านั้น</td><td><span class="tag t-off">Official</span> <a href="https://docs.cloud.google.com/apigee/docs/api-platform/fundamentals/flow-variables-and-conditions" target="_blank" rel="noopener">Apigee conditions</a>, <a href="https://docs.cloud.google.com/apigee/docs/api-platform/reference/policies/extract-variables-policy" target="_blank" rel="noopener">ExtractVariables</a></td></tr>
+<tr><td>Observability</td><td>key <code>uri</code> คือ "URI pattern for the matching handler" ทุก step จึงรวมเป็น <code>/…/steps/{step}</code> series เดียว</td><td>ทุก action รวมอยู่ที่ <code>/…/actions</code></td><td><span class="tag t-off">Official</span> <a href="https://docs.spring.io/spring-framework/reference/integration/observability.html" target="_blank" rel="noopener">Spring Framework observability</a> ส่วนเรื่องรวม series และต้องเพิ่ม tag เองเป็น <span class="tag t-inf">Inference</span></td></tr>
+<tr><td>Authorization ต่อ step (Spring Security)</td><td><b>ยังทำได้ตาม URL</b> โดยใช้ <code>requestMatchers("/…/steps/{step}")</code> คู่กับ <code>access(...)</code> ที่อ่าน path variable หรือแยก matcher ต่อ step</td><td>"Spring Security only matches paths" ต้องย้ายไปเช็คใน use case หรือเขียน custom <code>RequestMatcher</code></td><td><span class="tag t-off">Official</span> <a href="https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html" target="_blank" rel="noopener">Authorize HTTP requests</a></td></tr>
+<tr><td>Breaking change ตรวจยากขึ้น</td><td>changelog ของ OpenAPI ชี้ไปที่ operation ที่ใช้ร่วมกัน บอกจาก path ไม่ได้ว่ากระทบ step ไหน</td><td>เหมือน A</td><td><span class="tag t-inf">Inference</span></td></tr>
+<tr><td>เสี่ยงหลุดไปผูกกับ BPMN</td><td>ถ้า <code>{step}</code> คือ BPMN element id การ refactor process จะทำให้ API แตก</td><td>ถ้า <code>action</code> คือ BPMN element id ก็แตกเหมือนกัน</td><td><span class="tag t-inf">Inference</span></td></tr>
+</tbody></table></div>
+<p><b><span class="tag t-inf">Inference</span> ส่วนที่ควรเป็น common อยู่แล้วไม่ว่าจะเลือกแบบไหน:</b> representation ของ <code>GET /{id}</code> (<code>status</code>, <code>currentStep</code>, <code>steps[]</code>, <code>allowedActions[]</code>), <code>ETag</code>/<code>If-Match</code>, <code>Idempotency-Key</code>, <code>type</code> ของ problem+json, <code>/cancellation</code>, <code>/confirmation</code>, <code>/history</code> และ <code>WorkflowPort.signalStep(id, step)</code> ฝั่ง Camunda ที่ map step ไปเป็นชื่อ message ด้วย correlation key ตัวเดียวกัน สิ่งที่ต่างกันจริงระหว่าง step มีแค่ request DTO กับ validation เท่านั้น</p>
+<h3>รูปแบบใน Spring Boot: contract ต่อ step แต่ใช้ pipeline เดียว (illustrative)</h3>
+<pre aria-label="java example"><code><span class="c">// controller บาง: หนึ่ง method ต่อ step, DTO ชัด, OpenAPI/HAL-FORMS ได้ schema ตรง</span>
+@PutMapping("/{id}/income")
+ApplicationView income(@PathVariable String id, @RequestHeader("If-Match") String ifMatch,
+                       @Valid @RequestBody IncomeRequest body) {
+  return submitStep.handle(id, ETags.version(ifMatch), Step.INCOME, body);
+}
+
+<span class="c">// common pipeline: idempotency → version check → transition → audit → outbox</span>
+sealed interface StepPayload permits PersonalInfoRequest, IncomeRequest, DocumentsRequest {}
+
+interface StepHandler&lt;P extends StepPayload&gt; {
+  Step step();
+  void apply(LoanApplication app, P payload);   <span class="c">// business rule เฉพาะ step</span>
+}
+<span class="c">// Spring inject List&lt;StepHandler&lt;?&gt;&gt; แล้วสร้าง Map&lt;Step, StepHandler&lt;?&gt;&gt; ตอน startup</span></code></pre>
+<p><b><span class="tag t-inf">Inference</span></b> ถ้าจะเพิ่ม step ใหม่ งานที่ต้องทำมีแค่ DTO หนึ่งตัว handler หนึ่งตัว controller method สามบรรทัด และค่าใหม่ใน enum <code>Step</code> ส่วน idempotency, ETag, audit และ outbox ไม่ต้องแตะเลย</p>
+<div class="callout"><span class="lbl">ข้อยกเว้น</span><p>ใช้ระดับ A เมื่อ <b>step ถูกกำหนดตอน runtime</b> เช่น form builder, product หลายแบบที่ business ตั้ง step เองโดยไม่ต้อง deploy หรือทีม platform ที่ทำ workflow ให้หลาย domain ใช้ร่วมกัน กรณีนี้ให้ใช้ <code>PUT /{id}/steps/{stepKey}</code> ที่รับ body เป็น <code>object</code> เปิด <code>GET /{id}/steps/{stepKey}/schema</code> ให้ client ดึง JSON Schema ของ step นั้น และ validate ด้วย JSON Schema ตอน runtime แทน Bean Validation ต้องยอมรับว่าจะไม่ได้ type ที่ชัดจาก codegen และถ้าเป็น platform ให้วาง business facade ต่อ domain ไว้ข้างหน้า ไม่ให้ client ภายนอกเรียก generic API ตรงๆ ถ้าต้องทำแบบ generic จริง <b>ระดับ A ดีกว่าระดับ B</b> เพราะ step ยังอยู่ใน URL gateway และ Spring Security จึงยังตั้งกฎต่อ step ได้โดยไม่ต้องอ่าน body</p></div>
+<div class="callout"><span class="lbl">กฎตัดสินใจ</span><p>ถ้า step รู้ตั้งแต่ตอน design (ซึ่งเป็นกรณีส่วนใหญ่) ให้ใช้ endpoint ต่อ step คู่กับ pipeline กลาง ถ้า step เป็น dynamic ตอน runtime ให้ใช้ endpoint แบบ generic คู่กับ JSON Schema ที่ server เปิดให้ดึง และไม่ว่ากรณีไหน<b>ห้ามเปิด engine task ID</b></p></div>
+</section>
+<section id="status">
+<div class="sec-head"><span class="step">04 · Status + allowedActions</span><h2>สถานะที่บอกว่าทำอะไรต่อได้: <code>allowedActions</code> ที่ server คำนวณ โดยมี HATEOAS เป็นตัวเลือก</h2></div>
+<div class="callout fix"><span class="lbl">ข้อแนะนำ</span><p>ใช้ <code>status</code> แบบ lifecycle หยาบ คู่กับ <code>currentStep</code> และ <code>steps[]</code> สำหรับความคืบหน้า และใส่ <b><code>allowedActions</code> เป็น array ของ object <code>{action, method, href}</code></b> ที่ server คำนวณจาก status รวมกับสิทธิ์ของผู้ใช้ ใช้ HAL-FORMS เฉพาะเมื่อ frontend ต้องการ render ฟอร์มจาก metadata จริงๆ</p></div>
+<h3>ออกแบบ status enum ให้ขยายได้</h3>
+<p><b><span class="tag t-off">Official</span></b> Google ให้ตั้งชื่อ field ว่า <code>state</code> (คำว่า "Status" สงวนไว้ให้ HTTP/gRPC) ให้เป็น output-only ห้ามตั้งค่าผ่าน Create หรือ Update ให้ใช้ past participle (<code>-ED</code>) สำหรับสถานะที่จบแล้วและ present participle (<code>-ING</code>) สำหรับสถานะที่กำลังเกิด และทุก state ต้องมี use case รองรับ (<a href="https://google.aip.dev/216" target="_blank" rel="noopener">AIP-216</a>) Azure ให้ใช้ extensible enum เว้นแต่ "positive that the symbol set will NEVER change" (<a href="https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md" target="_blank" rel="noopener">Azure Guidelines</a>) Zalando ให้ใช้ UPPER_SNAKE_CASE และอธิบาย extensible enum ไว้ใน <code>examples</code> + description ซึ่งแทนที่ <code>x-extensible-enum</code> ตั้งแต่ตุลาคม 2025 (<a href="https://opensource.zalando.com/restful-api-guidelines/#240" target="_blank" rel="noopener">Zalando #240</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#112" target="_blank" rel="noopener">#112</a>) <b><span class="tag t-blog">Vendor/Blog</span></b> Stripe ตั้งชื่อ status ตามสิ่งที่ต้องทำต่อ เช่น <code>requires_confirmation</code> และ <code>requires_action</code> (<a href="https://docs.stripe.com/api/payment_intents/object" target="_blank" rel="noopener">Stripe PaymentIntent</a>) PayPal อธิบายแต่ละค่า status ด้วย <code>oneOf</code> ที่มี description ราย value (<a href="https://developer.paypal.com/api/orders/v2/schema.json" target="_blank" rel="noopener">PayPal schema.json</a>) <b><span class="tag t-inf">Inference</span></b> ชื่อ field จะใช้ <code>status</code> หรือ <code>state</code> ก็ได้ตาม convention ขององค์กร แต่<b>ห้าม mirror BPMN activity ID มาเป็น status</b> และให้เก็บความคืบหน้าราย step ไว้ใน <code>steps[]</code> แทนการเพิ่มค่า enum ไปเรื่อยๆ</p>
+<h3>เทียบสามทางเลือกในการบอก next actions</h3>
+<p><b><span class="tag t-off">Official</span></b> Zalando กำหนด <b>#162 MUST level 2</b> และ <b>#163 MAY level 3</b> โดยเขียนว่า "We do not generally recommend to implement REST Maturity Level 3. HATEOAS comes with additional API complexity without real value in our SOA context" แต่ยอมรับว่าฝั่ง frontend หรือ human-facing อาจได้ประโยชน์ (<a href="https://opensource.zalando.com/restful-api-guidelines/#163" target="_blank" rel="noopener">Zalando #163</a>) ถ้าจะใส่ link ต้อง embed ใน JSON (#164) และ <b>MUST NOT</b> ใช้ <code>Link</code> header ของ RFC 8288 คู่กับ JSON (#166) (<a href="https://opensource.zalando.com/restful-api-guidelines/#164" target="_blank" rel="noopener">Zalando #164</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#166" target="_blank" rel="noopener">#166</a>) Link Object ของ OpenAPI เป็นแค่ design-time และ "does not guarantee the caller's ability to successfully invoke it" (<a href="https://spec.openapis.org/oas/v3.1.1.html#link-object" target="_blank" rel="noopener">OAS 3.1.1 Link Object</a>) Spring HATEOAS 3.1.2 รองรับ affordance และ HAL-FORMS <code>_templates</code> ที่ดึง <code>required</code>/<code>regex</code>/<code>min</code>/<code>max</code> มาจาก Bean Validation และแนะนำให้ inject service เพื่อ "conditionally add other links (e.g. <code>cancel</code>, <code>amend</code>) that are driven by state" (<a href="https://docs.spring.io/spring-hateoas/docs/current/reference/html/" target="_blank" rel="noopener">Spring HATEOAS reference</a>) <b><span class="tag t-blog">Vendor/Blog</span></b> PayPal คืน <code>links[]</code> ที่มี <code>rel</code>/<code>href</code>/<code>method</code> (<a href="https://developer.paypal.com/api/rest/responses/" target="_blank" rel="noopener">PayPal REST responses</a>) Stripe คืน object <code>next_action</code> (<a href="https://docs.stripe.com/api/payment_intents/object" target="_blank" rel="noopener">Stripe PaymentIntent</a>) <b>ไม่มี guideline ใดใน Google, Azure หรือ Zalando ที่ตั้งชื่อ field <code>allowedActions</code> ไว้</b> มันจึงเป็น convention ที่เราตั้งขึ้นเอง</p>
+<div class="tbl"><table>
+<thead><tr><th>ทางเลือก</th><th>สอดคล้องกับ</th><th>ข้อดี</th><th>ข้อเสีย</th></tr></thead>
+<tbody>
+<tr><td>Docs only (status + ตาราง transition ในเอกสาร)</td><td>Zalando #162/#163, Google, Azure</td><td>ถูกที่สุด</td><td>client ต้อง implement กฎซ้ำ ทำให้ drift ได้</td></tr>
+<tr class="hl"><td><b><code>allowedActions[]</code> แบบ typed</b> (แนะนำ)</td><td>level 2 + OpenAPI ปกติ</td><td>server เป็น single source of truth, codegen ทำงานได้</td><td>เป็น convention ที่ตั้งเอง ต้อง document ให้ชัด</td></tr>
+<tr><td>HAL / HAL-FORMS (<code>_links</code>, <code>_templates</code>)</td><td>Zalando "MAY", Spring HATEOAS</td><td>self-describing และได้ form metadata ด้วย</td><td>เพิ่มความซับซ้อน, tooling ฝั่ง OpenAPI ยังไม่รองรับดี, อธิบาย <code>oneOf</code> ไม่ได้</td></tr>
+</tbody></table></div>
+<h3>ตัวอย่าง response (illustrative)</h3>
+<pre aria-label="http example"><code>GET /loan-applications/LA-2026-000123
+HTTP/1.1 200 OK
+ETag: "LA-2026-000123-7"
+Content-Type: application/json</code></pre>
+<pre aria-label="json example"><code>{
+  "id": "LA-2026-000123",
+  "status": "IN_PROGRESS",
+  "currentStep": "INCOME",
+  "steps": [
+    { "name": "PERSONAL_INFO", "status": "COMPLETED", "completedAt": "2026-12-15T03:10:00Z" },
+    { "name": "INCOME",        "status": "IN_PROGRESS" },
+    { "name": "DOCUMENTS",     "status": "NOT_STARTED" }
+  ],
+  "allowedActions": [
+    { "action": "SUBMIT_INCOME",       "method": "PUT",  "href": "/loan-applications/LA-2026-000123/income" },
+    { "action": "AMEND_PERSONAL_INFO", "method": "PUT",  "href": "/loan-applications/LA-2026-000123/personal-info" },
+    { "action": "CANCEL",              "method": "POST", "href": "/loan-applications/LA-2026-000123/cancellation" }
+  ],
+  "updatedAt": "2026-12-15T03:12:44Z"
+}</code></pre>
+<p>หลังจาก submit ครบทุก step แล้ว status จะเปลี่ยนเป็น <code>AWAITING_CONFIRMATION</code> และ <code>allowedActions</code> จะเหลือแค่ <code>CONFIRM</code> กับ <code>CANCEL</code> ถ้าจะใช้แบบ HAL-FORMS ให้ส่ง action เดียวกันออกไปเป็น <code>_links.confirm</code> และ <code>_templates.default</code> ซึ่ง Spring HATEOAS สร้างจาก affordance ของ controller method ให้อัตโนมัติ (<a href="https://docs.spring.io/spring-hateoas/docs/current/reference/html/" target="_blank" rel="noopener">Spring HATEOAS reference</a>)</p>
+<div class="callout"><span class="lbl">ข้อยกเว้น</span><p>ถ้า client เป็น machine-to-machine (SOA) ให้ใช้แบบ docs only ตามที่ Zalando ให้เหตุผลไว้ ถ้าเป็น SPA หรือ mobile ที่ทีมเดียวดูแล ใช้ <code>allowedActions</code> ถ้ามี generic form renderer ใช้ HAL-FORMS <b>กฎตัดสินใจ:</b> ไม่ว่าจะประกาศ action ไว้อย่างไร <b>server ยังต้อง enforce transition ทุกครั้ง</b> และต้องคืน 409 เมื่อผิด เพราะ OAS เองก็ระบุว่า link "does not guarantee" ว่าเรียกแล้วจะสำเร็จ</p></div>
+</section>
+<section id="safety">
+<div class="sec-head"><span class="step">05 · Validation · idempotency · ETag</span><h2>Validation, idempotency และ ETag: สามชั้นป้องกันที่ทำงานคนละหน้าที่</h2></div>
+<div class="callout fix"><span class="lbl">ข้อแนะนำ</span><p>validate payload ราย step ใน API layer <b>ก่อน</b> เรียก engine ใช้ <b>strong ETag จาก <code>@Version</code></b> และบังคับ <code>If-Match</code> บนทุก write ใช้ <b><code>Idempotency-Key</code> บน start และ confirm</b> และใช้ <b>business key ที่มี UNIQUE constraint</b> กัน instance ซ้ำแบบถาวร</p></div>
+<h3>Flow ของ write request หนึ่งครั้ง (ทีละชั้น)</h3>
+<ol class="steps layers">
+<li><b>ชั้น HTTP</b> · request เข้ามาพร้อม <code>If-Match: "LA-...-7"</code> และ <code>Idempotency-Key</code> ถ้าไม่มี <code>If-Match</code> บน endpoint ที่บังคับ ให้ตอบ <b>428</b> (<a href="https://www.rfc-editor.org/rfc/rfc6585.html#section-3" target="_blank" rel="noopener">RFC 6585 §3</a>) ถ้าไม่มี key บน endpoint ที่บังคับ ให้ตอบ <b>400</b> (<a href="https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-09.html" target="_blank" rel="noopener">Idempotency-Key draft-09 §2.7</a>)</li>
+<li><b>ชั้น idempotency</b> · insert แถว key เป็น <code>IN_PROGRESS</code> ภายใต้ UNIQUE <code>(scope, key)</code> ถ้าชน และ fingerprint ตรงกันและงานเสร็จแล้ว ให้ replay response เดิม ถ้างานยังไม่เสร็จ ให้ตอบ <b>409</b> ถ้า fingerprint ต่างกัน ให้ตอบ <b>422</b> (<a href="https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-09.html" target="_blank" rel="noopener">draft-09 §2.6–2.7</a>)</li>
+<li><b>ชั้น validation</b> · Bean Validation บน DTO ของ step นั้น ถ้าไม่ผ่านให้ตอบ 400 หรือ 422 พร้อม <code>errors[]</code> ที่มี JSON Pointer (<a href="https://www.rfc-editor.org/rfc/rfc9457.html#section-3" target="_blank" rel="noopener">RFC 9457 §3</a>)</li>
+<li><b>ชั้น aggregate</b> · โหลด aggregate แล้วเทียบ version ถ้าไม่ตรงให้ตอบ <b>412</b> (<a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match" target="_blank" rel="noopener">RFC 9110 §13.1.1</a>) จากนั้นเช็ค transition table ถ้า action ไม่อนุญาตในสถานะนี้ให้ตอบ <b>409</b> (<a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-409-conflict" target="_blank" rel="noopener">RFC 9110 §15.5.10</a>) แล้วจึง save โดยมี JPA <code>@Version</code> คอยดัก race ที่เกิดระหว่างตอนเช็คกับตอน commit</li>
+<li><b>ชั้น engine</b> · ส่ง command ไป Camunda ซึ่งทำได้ทั้งแบบ sync หรือผ่าน outbox (ดูหัวข้อถัดไป)</li>
+</ol>
+<h3>Idempotency: draft ของ IETF กับแนวทางของ vendor</h3>
+<p><b><span class="tag t-off">Official</span></b> draft-09 กำหนดว่า key "MUST be unique and MUST NOT be reused with another request with a different request payload" แนะนำให้ใช้ UUID <b>ไม่กำหนดอายุ key</b> (SHOULD publish policy) และระบุว่า fingerprint เป็น optional แต่ "A resource that does not use fingerprints cannot detect a key reused with a different payload" (<a href="https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-09.html" target="_blank" rel="noopener">draft-09</a>) Zalando <b>#230 MAY</b> ให้เก็บ key "temporarily, e.g. for 24 hours" พร้อม response และ request hash และเตือนว่า resource กับ key cache ต้องอัปเดตแบบ transactional (<a href="https://opensource.zalando.com/restful-api-guidelines/#230" target="_blank" rel="noopener">Zalando #230</a>) ส่วน <b>#231 SHOULD</b> ใช้ secondary key ที่ "stored permanently in the resource" พร้อม uniqueness constraint และ retry ที่ชน key นี้ให้ตอบ <b>409</b> (<a href="https://opensource.zalando.com/restful-api-guidelines/#231" target="_blank" rel="noopener">Zalando #231</a>) Google AIP-155 ระบุว่า <code>request_id</code> "must guarantee idempotency" แต่ไม่พูดถึงกรณี payload ต่างกัน (<a href="https://google.aip.dev/155" target="_blank" rel="noopener">AIP-155</a>) Azure ใช้ OASIS Repeatable Requests โดยให้ track อย่างน้อย 5 นาที (<a href="https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md" target="_blank" rel="noopener">Azure Guidelines</a>) <b><span class="tag t-blog">Vendor/Blog</span></b> Stripe v1 เก็บ key 24 ชั่วโมง replay ได้ทั้ง status และ body (รวม 500 ด้วย) แต่<b>ไม่เก็บผลของ request ที่ validation fail</b> เพื่อให้ client แก้แล้ว retry ด้วย key เดิมได้ (<a href="https://docs.stripe.com/api/idempotent_requests" target="_blank" rel="noopener">Stripe idempotent requests</a>)</p>
+<p><b><span class="tag t-off">Official</span> ฝั่ง Camunda 8:</b> ตั้งแต่ 8.9 มี <b>business ID</b> และถ้าเปิด uniqueness control ไว้ การ start ซ้ำในขณะที่ root instance เดิมยัง active จะถูกปฏิเสธด้วย <code>ALREADY_EXISTS</code> / HTTP 409 แต่หลัง instance จบแล้วนำ ID มาใช้ใหม่ได้ ส่วนการส่ง create ซ้ำแบบธรรมดา "creates a new process instance" (<a href="https://docs.camunda.io/docs/components/concepts/process-instance-creation/" target="_blank" rel="noopener">Process instance creation</a>) <b><span class="tag t-inf">Inference</span></b> เพราะ uniqueness ครอบคลุมแค่ *active* instance ควรวาง idempotency เป็นสองชั้น ชั้นแรกคือ business key ถาวรที่มี UNIQUE ใน app DB ชั้นที่สองคือ <code>Idempotency-Key</code> TTL ประมาณ 24 ชม. สำหรับ replay 201 เดิม แล้วเปิด C8 business ID uniqueness ไว้เป็นชั้นที่สามบนฝั่ง engine ส่วน step submit ผ่าน <code>PUT</code> + <code>If-Match</code> เป็น idempotent ต่อ version อยู่แล้ว key จึงสำคัญจริงแค่กับ start และ confirm</p>
+<h3>Optimistic locking: ETag จาก version หรือจาก hash</h3>
+<p><b><span class="tag t-off">Official</span></b> <code>If-Match</code> ต้องใช้ strong comparison ดังนั้น weak ETag (<code>W/</code>) จะไม่มีทาง match สำหรับ write เลย และ server "MUST NOT perform the requested method" เมื่อเงื่อนไขเป็นเท็จ แต่ RFC เปิดช่องให้ตอบ <b>2xx ได้ถ้ารู้ว่าการเปลี่ยนแปลงนั้นสำเร็จไปแล้ว</b> (<a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match" target="_blank" rel="noopener">RFC 9110 §13.1.1</a>, <a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-precedence-of-preconditions" target="_blank" rel="noopener">§13.2.2</a>) Zalando และ Google ยอมรับ ETag ที่มาจาก version number (<a href="https://opensource.zalando.com/restful-api-guidelines/#182" target="_blank" rel="noopener">Zalando #182</a>, <a href="https://google.aip.dev/154" target="_blank" rel="noopener">AIP-154</a>) แต่ <b>Azure แนะนำให้ใช้ hash ของ representation แทน version number</b> เพราะ version number ทำให้ client retry conditional update ที่สำเร็จไปแล้วไม่ได้ (<a href="https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md" target="_blank" rel="noopener">Azure Guidelines</a>) Spring Framework 7.1 ไม่มีกลไก <code>If-Match</code> อัตโนมัติสำหรับ write แต่บอกว่า "For conditional <code>POST</code>, <code>PUT</code>, and <code>DELETE</code>, you can instead set the response to 412" (<a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html" target="_blank" rel="noopener">Spring MVC HTTP Caching</a>) และ <code>ShallowEtagHeaderFilter</code> ระบุว่า <code>If-Match</code> "outside the scope of this filter" (<a href="https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html" target="_blank" rel="noopener">Spring MVC Filters</a>)</p>
+<p><b><span class="tag t-inf">Inference</span></b> แนะนำให้ใช้ <b>version-number ETag (<code>"&lt;id&gt;-&lt;version&gt;"</code>) คู่กับ Idempotency-Key</b> เพื่อปิดจุดอ่อนที่ Azure ชี้ไว้ version ต้องเป็นของ aggregate ใน app DB <b>ไม่ใช่ของ engine</b> เพราะ task ID หรือ state ของ engine เปลี่ยนจาก transition ภายในที่ client มองไม่เห็น และไม่เปลี่ยนเมื่อข้อมูล step ฝั่งแอปเปลี่ยน ทุก transition ที่ client มองเห็นได้ต้อง bump version รวมถึงกรณีที่ worker อัปเดตผลแบบ async ด้วย</p>
+<h3>ตาราง status code (รวมจุดที่แหล่งขัดกัน)</h3>
+<div class="tbl"><table>
+<thead><tr><th>สถานการณ์</th><th>แนะนำ</th><th>ทางเลือก / ความขัดแย้ง</th><th>อ้างอิง</th></tr></thead>
+<tbody>
+<tr><td>Start สำเร็จแบบ sync</td><td><b>201</b> + <code>Location</code> + <code>ETag</code></td><td>—</td><td><a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-201-created" target="_blank" rel="noopener">RFC 9110 §15.3.2</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#148" target="_blank" rel="noopener">Zalando #148</a></td></tr>
+<tr><td>Start หรือ confirm ที่ใช้เวลานาน</td><td><b>202</b> + <code>Location</code>/status monitor + <code>Retry-After</code></td><td>Azure: LRO เมื่อ p99 &gt; 1 วินาที และ "SHOULD NOT return other 2xx", Google: LRO เมื่อเกิน ~10 วินาที</td><td><a href="https://github.com/microsoft/api-guidelines/blob/vNext/azure/Guidelines.md" target="_blank" rel="noopener">Azure</a>, <a href="https://google.aip.dev/151" target="_blank" rel="noopener">AIP-151</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#253" target="_blank" rel="noopener">Zalando #253</a></td></tr>
+<tr><td>Submit step / confirm สำเร็จ</td><td><b>200</b> + resource ที่อัปเดตแล้ว + <code>ETag</code> ใหม่</td><td>—</td><td><a href="https://google.aip.dev/216" target="_blank" rel="noopener">AIP-216</a></td></tr>
+<tr><td>Business key ซ้ำกับ instance ที่ active อยู่</td><td><b>409</b> + link ไป instance เดิม</td><td>C8 business ID uniqueness → 409 <code>ALREADY_EXISTS</code></td><td><a href="https://opensource.zalando.com/restful-api-guidelines/#231" target="_blank" rel="noopener">Zalando #231</a>, <a href="https://docs.camunda.io/docs/components/concepts/process-instance-creation/" target="_blank" rel="noopener">Camunda</a></td></tr>
+<tr><td>Payload ผิด (field/schema)</td><td><b>400</b> หรือ <b>422</b> (เลือกอย่างเดียวแล้ว document)</td><td><b>ขัดกัน:</b> Zalando ระบุ 422 "do not use" ให้ใช้ 400 แทน, RFC 9110/9457 และ PayPal ใช้ 422</td><td><a href="https://opensource.zalando.com/restful-api-guidelines/#http-status-codes-and-errors" target="_blank" rel="noopener">Zalando status codes</a>, <a href="https://www.rfc-editor.org/rfc/rfc9457.html#section-3" target="_blank" rel="noopener">RFC 9457 §3</a></td></tr>
+<tr><td>Action ไม่อนุญาตใน status ปัจจุบัน</td><td><b>409</b> + <code>currentStatus</code> + <code>allowedActions</code></td><td><b>ขัดกัน:</b> Google AIP-216 ใช้ <code>FAILED_PRECONDITION</code> = <b>400</b>, PayPal ใช้ 409, Zalando "MUST be documented"</td><td><a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-409-conflict" target="_blank" rel="noopener">RFC 9110 §15.5.10</a>, <a href="https://google.aip.dev/216" target="_blank" rel="noopener">AIP-216</a>, <a href="https://developer.paypal.com/api/orders/v2/schema.json" target="_blank" rel="noopener">PayPal schema</a></td></tr>
+<tr><td><code>If-Match</code> ไม่ตรง (stale)</td><td><b>412</b></td><td><b>ขัดกัน:</b> Google AIP-154 ใช้ <code>ABORTED</code> = <b>409</b> (เปลี่ยนจาก FAILED_PRECONDITION เมื่อ 2021-03-05), Zalando ระบุชัดว่า "412 not 409"</td><td><a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-412-precondition-failed" target="_blank" rel="noopener">RFC 9110 §15.5.13</a>, <a href="https://google.aip.dev/154" target="_blank" rel="noopener">AIP-154</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#http-status-codes-and-errors" target="_blank" rel="noopener">Zalando</a></td></tr>
+<tr><td>ไม่มี <code>If-Match</code> บน write ที่บังคับ</td><td><b>428</b></td><td>Google: <code>INVALID_ARGUMENT</code> (400)</td><td><a href="https://www.rfc-editor.org/rfc/rfc6585.html#section-3" target="_blank" rel="noopener">RFC 6585</a>, <a href="https://google.aip.dev/154" target="_blank" rel="noopener">AIP-154</a></td></tr>
+<tr><td>ไม่มี <code>Idempotency-Key</code> บน endpoint ที่บังคับ</td><td><b>400</b></td><td>—</td><td><a href="https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-09.html" target="_blank" rel="noopener">draft-09 §2.7</a></td></tr>
+<tr><td>Key เดิมแต่ payload ต่างกัน</td><td><b>422</b></td><td>ขัดกับกฎ "no 422" ของ Zalando ให้ document เป็นข้อยกเว้น</td><td><a href="https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-09.html" target="_blank" rel="noopener">draft-09</a></td></tr>
+<tr><td>Key เดิม request แรกยังทำงานอยู่</td><td><b>409</b> (retry ได้)</td><td>—</td><td><a href="https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-09.html" target="_blank" rel="noopener">draft-09</a></td></tr>
+<tr><td>Key เดิม request แรกเสร็จแล้ว</td><td>replay response เดิม</td><td>Stripe v2 คืนสถานะที่อัปเดตแล้วแทนการ replay</td><td><a href="https://docs.stripe.com/api/idempotent_requests" target="_blank" rel="noopener">Stripe</a></td></tr>
+<tr><td>Submit step ขณะที่ step ก่อนหน้ายัง process แบบ async</td><td><b>409</b> + <code>Retry-After</code></td><td><b>ห้ามใช้ 425</b>: RFC 8470 นิยาม 425 ไว้สำหรับ TLS early data เท่านั้น</td><td><a href="https://www.rfc-editor.org/rfc/rfc8470.html#section-5.2" target="_blank" rel="noopener">RFC 8470 §5.2</a></td></tr>
+<tr><td>ไม่พบ หรือผู้เรียกไม่มีสิทธิ์เห็น</td><td><b>404</b></td><td>—</td><td><a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-404-not-found" target="_blank" rel="noopener">RFC 9110 §15.5.5</a></td></tr>
+<tr><td>อ่าน instance ที่จบแล้ว (CONFIRMED/CANCELLED/EXPIRED)</td><td><b>200</b> พร้อม terminal status, write → 409</td><td>410 ใช้เฉพาะกรณีที่ purge ไปแล้ว ("not necessary")</td><td><a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-410-gone" target="_blank" rel="noopener">RFC 9110 §15.5.11</a>, <a href="https://opensource.zalando.com/restful-api-guidelines/#http-status-codes-and-errors" target="_blank" rel="noopener">Zalando</a></td></tr>
+<tr><td>Engine ติดต่อไม่ได้ / timeout ที่ไม่รู้ผล</td><td><b>503</b> + <code>Retry-After</code> / <b>504</b> (client retry ด้วย key เดิม)</td><td><span class="tag t-inf">Inference</span></td><td>—</td></tr>
+</tbody></table></div>
+<p>ตัวอย่าง 409 ในรูป <code>application/problem+json</code> (illustrative):</p>
+<pre aria-label="json example"><code>{
+  "type": "https://api.example.com/problems/action-not-allowed",
+  "title": "Action not allowed in current status",
+  "status": 409,
+  "detail": "CONFIRM requires all steps completed; DOCUMENTS is NOT_STARTED.",
+  "currentStatus": "IN_PROGRESS",
+  "allowedActions": ["SUBMIT_INCOME", "CANCEL"]
+}</code></pre>
+<p><b><span class="tag t-off">Official</span></b> RFC 9457 กำหนดว่า <code>status</code> เป็นแค่ "advisory" และต้องตรงกับ HTTP status จริง ถ้ามีหลายปัญหาต่างประเภทให้คืนปัญหาที่สำคัญที่สุด และห้ามเปิดรายละเอียด implementation (<a href="https://www.rfc-editor.org/rfc/rfc9457.html" target="_blank" rel="noopener">RFC 9457</a>) Zalando ระบุ <b>#176 MUST support problem JSON</b> และ <b>#177 MUST NOT expose stack traces</b> (<a href="https://opensource.zalando.com/restful-api-guidelines/#176" target="_blank" rel="noopener">Zalando #176</a>)</p>
+<div class="callout"><span class="lbl">กฎตัดสินใจ</span><p>ถ้าปัญหาเกิดเพราะ "ข้อมูลที่ client ถืออยู่เก่าไปแล้ว" ให้ตอบ 412 ถ้าเกิดเพราะ "สิ่งที่ขอขัดกับสถานะธุรกิจตอนนี้" ให้ตอบ 409 ถ้าเกิดเพราะ "ตัว payload เอง" ให้ตอบ 400 หรือ 422 ตามที่องค์กรเลือก</p></div>
+</section>
+<section id="engine">
+<div class="sec-head"><span class="step">06 · Camunda 8</span><h2>Sync หรือ async ใน Camunda 8: ตอบจาก projection ของแอป ไม่ใช่จาก engine</h2></div>
+<div class="callout fix"><span class="lbl">ข้อแนะนำ</span><p>ให้ API ตอบจาก <b>projection ของตัวเองใน app DB</b> เสมอ ให้ engine เป็นตัวขับ orchestration และคอยส่งผลกลับมาอัปเดต projection เก็บข้อมูลแต่ละ step ไว้ในแอป และส่งให้ engine แค่ reference กับค่าที่ gateway ต้องใช้ ใช้ <b>message correlation ด้วย business key</b> แทนการไล่หา user task key เมื่อ step เป็นสิ่งที่ผู้ใช้ทำเองตามจังหวะของตัวเอง</p></div>
+<h3>Flow ของ write request ใน Camunda 8 (remote engine, ทีละชั้น)</h3>
+<ol class="steps layers">
+<li><b>ชั้น API</b> · <code>PUT /loan-applications/{id}/income</code> เข้ามาที่ controller</li>
+<li><b>ชั้น engine command</b> · controller เรียก <code>CamundaClient</code> ผ่าน REST v2 เพื่อ correlate message หรือ complete user task <b><span class="tag t-off">Official</span></b> <code>POST /v2/messages/correlation</code> เป็น synchronous ถ้าสำเร็จจะคืน process instance key ถ้า correlate ไม่ได้ก็ไม่ correlate เลย และไม่มี buffering ส่วน <code>POST /v2/messages/publication</code> เป็น fire-and-forget แบบมี TTL buffer และใช้ message ID dedup ได้ (<a href="https://docs.camunda.io/docs/components/concepts/messages/" target="_blank" rel="noopener">Messages concept</a>) ด้าน <code>POST /v2/user-tasks/{key}/completion</code> ถูกระบุว่าเป็น "Strongly Consistent" (<a href="https://docs.camunda.io/docs/apis-tools/camunda-api-rest/specifications/complete-user-task" target="_blank" rel="noopener">Complete user task</a>)</li>
+<li><b>ชั้น engine ทำงานต่อ</b> · broker รับ command แล้ว engine เดินต่อเองโดยอิสระ service task กลายเป็น job ที่ <code>@JobWorker</code> บน pod อื่นมาหยิบไปทำทีหลัง <b><span class="tag t-off">Official</span></b> ระหว่าง worker กับ engine "no technical transaction spanning both components" (<a href="https://docs.camunda.io/docs/components/best-practices/development/dealing-with-problems-and-exceptions/" target="_blank" rel="noopener">Deal with problems</a>)</li>
+<li><b>ชั้นกลับมาที่ client</b> · <b><span class="tag t-off">Official</span></b> endpoint สำหรับ read และ search ดึงข้อมูลจาก secondary storage ที่ "may lag behind the real-time state" GET ทันทีหลัง create อาจได้ 404 และ search อาจได้ผลว่าง (<a href="https://docs.camunda.io/docs/apis-tools/orchestration-cluster-api-rest/orchestration-cluster-api-rest-data-fetching/" target="_blank" rel="noopener">REST data fetching</a>) ใน 8.10 แม้แต่ Get resource ก็ย้ายไปเป็น eventually consistent แล้ว (<a href="https://docs.camunda.io/docs/apis-tools/migration-manuals/" target="_blank" rel="noopener">8.10 migration guide</a>) <b><span class="tag t-inf">Inference</span></b> ดังนั้น controller ควรตอบ 200 จาก projection ที่แอปรู้อยู่แล้ว <b>อย่า query Camunda เพื่อคำนวณ <code>allowedActions</code> ใน request เดียวกัน</b></li>
+</ol>
+<p><b><span class="tag t-blog">Vendor/Blog</span> ข้อขัดกัน:</b> blog ของ 8.8 เขียนว่า "Zeebe uses an exporterless architecture" (<a href="https://camunda.com/blog/2025/11/whats-different-orchestration-cluster-camunda-88/" target="_blank" rel="noopener">Camunda blog 8.8</a>) แต่ official docs ยังยืนว่า read เป็น eventually consistent ให้ยึด official docs เป็นหลัก</p>
+<h3><code>awaitCompletion</code> ไม่ใช่คำตอบสำหรับ wizard</h3>
+<p><b><span class="tag t-off">Official</span></b> create-with-result จะตอบก็ต่อเมื่อ "the process execution is complete" และออกแบบมาสำหรับ process สั้น ถ้า response หาย การส่งซ้ำ "creates a new process instance" (<a href="https://docs.camunda.io/docs/components/concepts/process-instance-creation/" target="_blank" rel="noopener">Process instance creation</a>) <b><span class="tag t-inf">Inference</span></b> process ที่รอผู้ใช้หลาย step ไม่มีวัน "complete" ภายในหนึ่ง request จึงใช้ <code>awaitCompletion</code> ไม่ได้ ใช้ได้เฉพาะ sub-process สั้นๆ หลัง confirm และต้องมี idempotency ครอบไว้ <b><span class="tag t-blog">Vendor/Blog</span></b> Rücker เสนอ pattern แบบ hybrid คือตอบ 200 เมื่อ happy path เร็ว และสลับเป็น 202 เมื่อใช้เวลานาน (<a href="https://www.slideshare.net/BerndRuecker/3-common-pitfalls-in-microservice-integration" target="_blank" rel="noopener">Rücker slides</a>) ผู้เขียนเห็นแค่ snippet ของ slide ไม่ได้อ่านทั้งชุด</p>
+<h3>Model "step" ใน BPMN แบบไหน</h3>
+<p><b><span class="tag t-off">Official</span></b> Camunda Best Practices ระบุว่าถ้าผู้ใช้ทำเองตามจังหวะของตัวเอง "it is often the better choice not to model a user task" ให้ใช้ receive task หรือ message catch event ที่โค้ดของเรา correlate แทน และ event จากภายนอกควรเข้ามาที่ endpoint ของเราเองก่อนเรียก Camunda (<a href="https://docs.camunda.io/docs/components/best-practices/development/routing-events-to-processes/" target="_blank" rel="noopener">Routing events to processes</a>) ใช้ user task เมื่อ process *สั่ง* ให้คนทำงาน โดย assign ให้ candidate group, ส่งข้อมูลให้น้อยที่สุด และ "Other changes should go directly to the affected systems" (<a href="https://docs.camunda.io/docs/components/best-practices/architecture/understanding-human-tasks-management/" target="_blank" rel="noopener">Understanding human task management</a>) เก็บ process variable ให้น้อย ส่งแค่ reference (<a href="https://docs.camunda.io/docs/components/best-practices/development/handling-data-in-processes/" target="_blank" rel="noopener">Handling data in processes</a>) C8 มีเพดาน payload <b>4 MB ต่อ instance</b> แนะนำให้อยู่ที่ราว 1 MB และตัวเลขที่ไม่ใช่ integer จะเป็น IEEE-754 double ดังนั้นเงินควรเก็บเป็น string (<a href="https://docs.camunda.io/docs/components/concepts/variables/" target="_blank" rel="noopener">Variables</a>) message correlate กับ instance ที่รออยู่ได้ครั้งเดียวต่อ BPMN process ID และถ้ามีหลาย instance รอด้วย key เดียวกัน การเลือกจะ non-deterministic จึงต้องใช้ correlation key ที่ unique (<a href="https://docs.camunda.io/docs/components/concepts/messages/" target="_blank" rel="noopener">Messages</a>)</p>
+<div class="callout"><p><b><span class="tag t-inf">Inference</span> กฎตัดสินใจสำหรับ "step":</b> ถ้า step เป็นแค่ข้อมูลที่ client กรอกและ engine ไม่ต้องตัดสินใจระหว่างทาง ให้ <b>แอปเก็บข้อมูลเอง และ signal engine ครั้งเดียวตอน confirm</b> ซึ่งเป็นแบบที่เรียบง่ายที่สุด submit step กลายเป็น CRUD แบบ sync ล้วนๆ ถ้า engine ต้องทำงานระหว่าง step เช่นเรียก external check, ตั้ง timer หมดอายุ หรือ route ตามข้อมูล ให้ใช้ <b>message catch event ต่อ step</b> ที่ correlate ด้วย business key ผ่าน *correlate* (ไม่ใช่ publish) เพื่อให้ API รู้ผลทันทีและตอบ 409 ได้ ถ้าขั้นนั้นต้องมีคนใน back-office claim งาน (เช่น approver) ให้ใช้ <b>Camunda user task</b> แล้วให้ worker หรือ listener เก็บ <code>userTaskKey</code> ไว้บน aggregate เพื่อเลี่ยงการ search แบบ eventually consistent Camunda ไม่มีหน้าเอกสารที่แนะนำแบบใดแบบหนึ่งให้กับ wizard แบบหลายหน้าโดยตรง กฎนี้ประกอบขึ้นจาก best practice หลายหน้า</p></div>
+<h3>Camunda 8 ในมุมของ business API (สรุป)</h3>
+<div class="tbl"><table>
+<thead><tr><th>มิติ</th><th>Camunda 8.10</th><th>แหล่ง</th></tr></thead>
+<tbody>
+<tr><td>ตำแหน่งของ engine</td><td>remote เป็น Orchestration Cluster เรียกผ่าน REST v2 (default) หรือ gRPC</td><td><a href="https://docs.camunda.io/docs/apis-tools/orchestration-cluster-api-rest/orchestration-cluster-api-rest-overview/" target="_blank" rel="noopener">REST overview</a></td></tr>
+<tr><td>Transaction ร่วมกับ app DB</td><td><b>ไม่ได้</b> ไม่มี joined transaction</td><td><a href="https://docs.camunda.io/docs/components/best-practices/development/dealing-with-problems-and-exceptions/" target="_blank" rel="noopener">C8 best practice</a></td></tr>
+<tr><td>response รู้ step ถัดไปทันทีหรือไม่</td><td>ไม่รู้แน่นอน ต้องพึ่ง projection ของแอป หรือ polling</td><td><a href="https://docs.camunda.io/docs/apis-tools/orchestration-cluster-api-rest/orchestration-cluster-api-rest-data-fetching/" target="_blank" rel="noopener">Data fetching</a></td></tr>
+<tr><td>ความสอดคล้องของ read</td><td>eventually consistent (มี 404 หรือผลว่างหลัง write)</td><td><a href="https://docs.camunda.io/docs/apis-tools/orchestration-cluster-api-rest/orchestration-cluster-api-rest-data-fetching/" target="_blank" rel="noopener">Data fetching</a></td></tr>
+<tr><td>ปิด step</td><td><code>POST /v2/user-tasks/{key}/completion</code> (รองรับเฉพาะ Camunda user task)</td><td><a href="https://docs.camunda.io/docs/apis-tools/camunda-api-rest/specifications/complete-user-task" target="_blank" rel="noopener">Complete user task</a>, <a href="https://docs.camunda.io/docs/8.7/apis-tools/migration-manuals/migrate-to-camunda-api" target="_blank" rel="noopener">8.7 migration</a></td></tr>
+<tr><td>Message</td><td><code>correlation</code> (sync) หรือ <code>publication</code> (TTL + message ID dedup)</td><td><a href="https://docs.camunda.io/docs/components/concepts/messages/" target="_blank" rel="noopener">C8 Messages</a></td></tr>
+<tr><td>Business key</td><td>business ID (8.9+) มี uniqueness แบบ opt-in → 409 และใช้เป็น correlation filter ได้ตั้งแต่ 8.10</td><td><a href="https://docs.camunda.io/docs/components/concepts/process-instance-creation/" target="_blank" rel="noopener">Process instance creation</a></td></tr>
+<tr><td>Worker</td><td><code>@JobWorker</code> แบบ at-least-once ต้อง idempotent</td><td><a href="https://docs.camunda.io/docs/components/best-practices/development/writing-good-workers/" target="_blank" rel="noopener">Writing good workers</a></td></tr>
+<tr><td>Error ถึง client</td><td>ส่วนใหญ่มาถึงแบบ async ในรูป retry, incident หรือ BPMN path</td><td><a href="https://docs.camunda.io/docs/components/concepts/incidents/" target="_blank" rel="noopener">C8 Incidents</a></td></tr>
+<tr><td>Compensation</td><td>รองรับตั้งแต่ 8.5</td><td><a href="https://unsupported.docs.camunda.io/8.5/docs/reference/release-notes/850/" target="_blank" rel="noopener">C8 8.5 release notes</a></td></tr>
+<tr><td>History และ audit</td><td>secondary storage (ES/OS/RDBMS ตั้งแต่ 8.9) + user operations audit log (8.9)</td><td><a href="https://docs.camunda.io/docs/components/audit-log/overview/" target="_blank" rel="noopener">C8 Audit log</a></td></tr>
+<tr><td>Spring Boot 4.1</td><td><code>camunda-spring-boot-starter</code> 8.10.x</td><td><a href="https://docs.camunda.io/docs/apis-tools/camunda-spring-boot-starter/getting-started/" target="_blank" rel="noopener">C8 starter</a></td></tr>
+<tr><td>Testing</td><td>Camunda Process Test (<code>@CamundaSpringProcessTest</code>, Testcontainers)</td><td><a href="https://docs.camunda.io/docs/apis-tools/testing/getting-started/" target="_blank" rel="noopener">CPT getting started</a></td></tr>
+<tr><td>สถานะซัพพอร์ต</td><td>8.10 ถึง เม.ย. 2028</td><td><a href="https://docs.camunda.io/docs/reference/announcements-release-notes/8100/8100-announcements/" target="_blank" rel="noopener">8.10 announcements</a></td></tr>
+</tbody></table></div>
+<p><b><span class="tag t-off">Official</span></b> worker ต้อง idempotent ให้ตั้ง job timeout ตาม worst case ไม่ใช่ค่าเฉลี่ย และใช้ virtual threads (Java 21+) สำหรับงาน I/O (<a href="https://docs.camunda.io/docs/components/best-practices/development/writing-good-workers/" target="_blank" rel="noopener">Writing good workers</a>)</p>
+</section>
+<section id="errors">
+<div class="sec-head"><span class="step">07 · Error · compensation · audit</span><h2>Error, compensation และ audit: ความล้มเหลวมาถึง client เป็นสถานะ ไม่ใช่ HTTP 5xx</h2></div>
+<div class="callout fix"><span class="lbl">ข้อแนะนำ</span><p>แยกช่องทาง error ออกเป็นสองช่อง ช่องแรกคือ <b>synchronous rejection</b> ในรูป 4xx problem+json ก่อนหรือตอนที่ engine ปฏิเสธ command ช่องที่สองคือ <b>asynchronous outcome</b> ที่สะท้อนออกมาเป็น <code>status</code> ของ resource ยกเลิกด้วย message ที่พาไปสู่ compensation ไม่ใช่ terminate instance และเก็บ <b>business audit ไว้ใน app DB</b> ไม่ใช่ใน engine history</p></div>
+<h3>Technical reaction กับ business reaction</h3>
+<p><b><span class="tag t-off">Official</span></b> Camunda แยก reaction ไว้สองแบบ แบบ technical คือ retry ซึ่งเมื่อหมด retry จะเกิด <b>incident</b> ทำให้ instance ค้างที่ element นั้นจนกว่า operator จะแก้ แบบ business คือ BPMN error (<code>ThrowError</code>) ที่ model เป็น path ใน process และ Camunda บอกว่า "You don't want to model the retrying" ส่วน BPMN error ที่ไม่มีใครรับจะกลายเป็น incident (<a href="https://docs.camunda.io/docs/components/best-practices/development/dealing-with-problems-and-exceptions/" target="_blank" rel="noopener">Deal with problems</a>) fail job กำหนด retries และ backoff ได้ และ job timeout จะ reassign งานโดยไม่หัก retry (<a href="https://docs.camunda.io/docs/components/concepts/job-workers/" target="_blank" rel="noopener">Job workers</a>) เมื่อ resolve incident แล้ว engine "checks it again only when a worker next activates the job" (<a href="https://docs.camunda.io/docs/components/concepts/incidents/" target="_blank" rel="noopener">C8 Incidents</a>) <b>หน้า best practice ของ C8 ไม่ครอบคลุมการ map error สำหรับ synchronous request/response</b> (<a href="https://docs.camunda.io/docs/components/best-practices/development/dealing-with-problems-and-exceptions/" target="_blank" rel="noopener">same</a>)</p>
+<p><b><span class="tag t-inf">Inference</span></b> ให้ BPMN error ที่ถูกจับไว้ เช่น <code>CREDIT_CHECK_REJECTED</code> พา process ไปยัง status <code>REJECTED</code> พร้อม <code>reasonCode</code> และใช้ identifier เดียวกันเป็น suffix ของ problem <code>type</code> เมื่อ client พยายามทำ action ต่อแล้วได้ 409 ส่วนเมื่อมี incident เปิดอยู่ ให้แสดง status กลางๆ เช่น <code>NEEDS_ATTENTION</code> คู่กับ reference ID <b>ห้ามเปิดข้อความของ incident หรือ stack trace ออกไป</b> (สอดคล้องกับ RFC 9457 §5 และ Zalando #177) และให้ worker หรือ job ที่ทำงานเป็นรอบเขียน <code>INCIDENT_OPENED</code>/<code>RESOLVED</code> ลง app DB แทนการ query Operate ทุกครั้งที่มี GET</p>
+<h3>Compensation: undo เฉพาะสิ่งที่ทำเสร็จไปแล้ว</h3>
+<p><b><span class="tag t-off">Official</span></b> หลักของ Camunda คือ "when you can't roll back tasks, you undo them" ผ่าน BPMN compensation event (<a href="https://docs.camunda.io/docs/components/best-practices/development/dealing-with-problems-and-exceptions/" target="_blank" rel="noopener">Deal with problems</a>) C8 รองรับตั้งแต่ <b>8.5</b> (<a href="https://unsupported.docs.camunda.io/8.5/docs/reference/release-notes/850/" target="_blank" rel="noopener">8.5 release notes</a>) handler จะรันเฉพาะ activity ที่ <b>completed</b> แล้ว ไม่รับประกันลำดับ และ "Compensation handlers of child processes are not invoked" (<a href="https://docs.camunda.io/docs/components/modeler/bpmn/compensation-events/" target="_blank" rel="noopener">Compensation events</a>, <a href="https://docs.camunda.io/docs/components/modeler/bpmn/compensation-handler/" target="_blank" rel="noopener">Compensation handler</a>) <b><span class="tag t-blog">Vendor/Blog</span></b> Rücker อธิบาย saga ว่าเป็น business transaction ที่ยอมให้ไม่สอดคล้องกันชั่วคราว (<a href="https://archive.qconlondon.com/system/files/presentation-slides/bernd_ruecker_-_lost_in_transaction_qcon_london.pdf" target="_blank" rel="noopener">QCon slides</a>, <a href="https://github.com/plexiti/flowing-trip-booking-saga" target="_blank" rel="noopener">trip-booking saga</a>)</p>
+<p><b><span class="tag t-inf">Inference</span></b> ให้ <code>POST /cancellation</code> ไป correlate message <code>CancelRequested</code> ซึ่งเปิด interrupting event subprocess ที่มี compensation end event แล้วตอบ 202 พร้อม <code>CANCELLING</code> ใช้การ cancel process instance แบบดิบๆ เป็น admin operation เท่านั้น เพราะผู้เขียนอ่านเอกสารแล้วเข้าใจว่าการ terminate <b>ไม่ได้</b> รัน compensation ข้อนี้ยังไม่ได้ยืนยัน ถ้า confirm ถูกปฏิเสธ ให้ส่ง error boundary ไปยัง compensation throw เพื่อปลด hold หรือ reservation ที่ทำไว้ โดยให้แต่ละ undo step idempotent (เช่น <code>releaseHold(holdId)</code>) ดีที่สุดคือ <b>ให้ step ก่อน confirm เป็น draft ใน app DB ที่ไม่มี side effect ภายนอก</b> เพราะการ withdraw ก่อน confirm จะไม่ต้องมี compensation เลยและ saga จะเล็กลง และควรวาง step ที่ต้อง compensate ไว้ใน parent process หรือ embedded subprocess ไม่ใช่ใน call activity</p>
+<h3>Audit: engine history เป็นแค่บันทึกเชิงปฏิบัติการ</h3>
+<p><b><span class="tag t-off">Official</span></b> Camunda 8.9 เพิ่ม user operations audit log ที่บันทึกว่าใคร (user, client หรือ AI agent) ทำอะไร แต่ "By default, only user operations are tracked, not client operations" และ retention ขึ้นกับ secondary storage (<a href="https://docs.camunda.io/docs/components/audit-log/overview/" target="_blank" rel="noopener">C8 Audit log</a>) 8.9 ยังทำให้ RDBMS เป็น secondary storage ระดับ first-class ด้วย (<a href="https://docs.camunda.io/docs/reference/announcements-release-notes/890/whats-new-in-89/" target="_blank" rel="noopener">What's new in 8.9</a>)</p>
+<p><b><span class="tag t-inf">Inference</span></b> engine ไม่ได้บันทึกว่า "ใคร submit payload version ไหนให้ step 2" และ API ฝั่ง backend ก็เป็น *client* operation ซึ่ง C8 ไม่ track โดย default ให้สร้างตาราง append-only <code>workflow_event(workflow_id, process_instance_key, step, event_type, actor, occurred_at, payload_version, payload_hash, idempotency_key, trace_id)</code> แล้วเปิดเป็น <code>GET /{id}/history</code> ใช้ engine history เป็นแหล่งเสริมสำหรับคำถาม "ใคร resolve incident หรือ cancel instance"</p>
+<div class="callout"><span class="lbl">กฎตัดสินใจ</span><p>ถ้าเป็นผลที่ *คาดไว้* (อนุมัติหรือปฏิเสธ) ให้ใช้ gateway คู่กับ status ถ้าเป็นข้อยกเว้นที่ทางธุรกิจมีทางรับมือ ให้ใช้ BPMN error คู่กับ status ถ้าเป็นความล้มเหลวทางเทคนิค ให้ใช้ retry หรือ incident และแสดง <code>NEEDS_ATTENTION</code> ห้ามแสดงผลลัพธ์ที่มาแบบ async เป็น HTTP 5xx ย้อนหลัง</p></div>
+</section>
+<section id="spring">
+<div class="sec-head"><span class="step">08 · Spring Boot</span><h2>Spring Boot 4.1 / Java 21: aggregate ถือกฎ, outbox ส่งคำสั่ง, worker ส่งผลกลับ</h2></div>
+<div class="callout fix"><span class="lbl">ข้อแนะนำ</span><p>วางสี่ชั้น คือ controller, use case ต่อ action, aggregate (status + <code>@Version</code> + transition table) และ <code>WorkflowPort</code> ที่มี adapter สำหรับ Camunda ใช้ <code>ProblemDetail</code> สำหรับ error ใช้ <b>Spring Modulith event publication registry</b> เป็น outbox ไปยัง engine และใช้ <code>@JobWorker</code> เป็น inbound adapter ที่เรียก use case ชุดเดียวกับ controller <b>อย่าใช้ Spring Statemachine</b></p></div>
+<div class="sec-head"><h3>ทิศทางที่แอปคุยกับ engine (Camunda 8)</h3></div>
+<ol class="flow" aria-label="ลำดับการไหลของคำสั่งระหว่างแอปกับ Camunda 8">
+  <li><b>Client</b><span>PUT step + <code>If-Match</code></span></li><li class="arr" aria-hidden="true">→</li>
+  <li><b>Use case</b><span>aggregate ตรวจ version + transition</span></li><li class="arr" aria-hidden="true">→</li>
+  <li><b>App DB</b><span>save + audit + outbox ใน tx เดียว</span></li><li class="arr" aria-hidden="true">→</li>
+  <li class="eng"><b>Camunda 8</b><span>correlate message หลัง commit</span></li><li class="arr" aria-hidden="true">→</li>
+  <li><b>@JobWorker</b><span>เรียก use case เดิม → อัปเดต status</span></li>
+</ol>
+<p class="small muted">GET อ่านจาก projection ใน app DB เสมอ ไม่ query Camunda ใน request เดียวกัน <span class="tag t-inf">Inference</span></p>
+<h3>หลักฐานของแต่ละส่วนประกอบ</h3>
+<p><b><span class="tag t-off">Official</span></b> Camunda มอง engine ว่าเป็น "a remote system for your applications, just like a database" ที่เชื่อมด้วย glue code และ job worker (<a href="https://docs.camunda.io/docs/components/best-practices/development/connecting-the-workflow-engine-with-your-world/" target="_blank" rel="noopener">Connecting the workflow engine with your world</a>) แต่<b>ไม่มีเอกสาร official ที่กำหนดโครงสร้างแบบ hexagonal</b> <b><span class="tag t-blog">Vendor/Blog</span></b> มี community repo หลายตัวที่ใช้ ports/adapters เพื่อแยก domain ออกจาก API ของ engine (<a href="https://github.com/lwluc/camunda-ddd-and-clean-architecture" target="_blank" rel="noopener">lwluc/camunda-ddd-and-clean-architecture</a>, <a href="https://bpm-crafters.github.io/process-engine-api-docs/stable/introduction/clean-architecture.html" target="_blank" rel="noopener">bpm-crafters process-engine-api</a>, <a href="https://www.github.com/Miragon/miranum-connect-hexagonal-template" target="_blank" rel="noopener">Miragon template</a>) <b><span class="tag t-off">Official</span></b> Spring Statemachine "is no longer maintained" (<a href="https://github.com/spring-projects/spring-statemachine" target="_blank" rel="noopener">README</a>) Spring MVC รองรับ RFC 9457 ผ่าน <code>ProblemDetail</code>/<code>ErrorResponseException</code>/<code>ResponseEntityExceptionHandler</code> โดย <code>spring.mvc.problemdetails.enabled</code> ตั้ง handler ไว้ที่ order 0 ดังนั้น advice ของเราต้องอยู่ก่อนหน้า และตั้งแต่ 7.1 <code>instance</code> ไม่ถูกตั้งเป็น path อีกต่อไป (<a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html" target="_blank" rel="noopener">Spring MVC Error Responses</a>) ต้องจัดการทั้ง <code>MethodArgumentNotValidException</code> และ <code>HandlerMethodValidationException</code> และถ้าจะใช้ built-in method validation ต้องเอา <code>@Validated</code> ระดับ class ออก (<a href="https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html" target="_blank" rel="noopener">Spring MVC Validation</a>) Spring Modulith 2.2.0 เขียน publication log "as part of the original business transaction" และ entry ที่ล้มเหลวจะค้างไว้ให้ retry หรือ resubmit ได้ (<a href="https://docs.spring.io/spring-modulith/reference/events.html" target="_blank" rel="noopener">Spring Modulith events</a>) Jackson 3 ย้าย package ไปที่ <code>tools.jackson</code> แต่ "jackson-annotations which remains unchanged" (<a href="https://spring.io/blog/2025/10/07/introducing-jackson-3-support-in-spring/" target="_blank" rel="noopener">Spring blog: Jackson 3</a>) <code>@JobWorker</code> มี <code>autoComplete=true</code> เป็น default และใช้ <code>CamundaError.bpmnError(...)</code> กับ <code>CamundaError.jobError(...)</code> สำหรับ error (<a href="https://docs.camunda.io/docs/apis-tools/camunda-spring-boot-starter/configuration/" target="_blank" rel="noopener">Starter configuration</a>)</p>
+<p><b><span class="tag t-off">Official</span> ข้อขัดกัน:</b> หน้า getting started ของ starter บอกว่า Spring Zeebe SDK "will be removed in 8.10" แต่หน้า announcements ของ 8.10 ไม่ได้ระบุการถอดนี้ไว้ (<a href="https://docs.camunda.io/docs/apis-tools/camunda-spring-boot-starter/getting-started/" target="_blank" rel="noopener">Starter</a> vs <a href="https://docs.camunda.io/docs/reference/announcements-release-notes/8100/8100-announcements/" target="_blank" rel="noopener">8.10 announcements</a>) ทางที่ปลอดภัยคือย้ายไปใช้ <code>CamundaClient</code> เลย</p>
+<h3>โครง package (illustrative)</h3>
+<pre><code>com.example.loan/
+  api/                    LoanApplicationController, dto/(PersonalInfoRequest, IncomeRequest, ...),
+                          ApplicationView, ApiErrors (@RestControllerAdvice, ProblemDetail)
+  usecase/                StartApplication, SubmitStep, ConfirmApplication, CancelApplication  (@Transactional)
+  domain/                 LoanApplication (@Version), Status, Action, Transitions, domain events  (no Spring/Camunda)
+  port/                   WorkflowPort, LoanApplicationRepository, AuditLog
+  adapter/camunda/        Camunda8WorkflowAdapter (CamundaClient), *JobWorker (inbound → use cases)
+  adapter/persistence/    JPA entities / repositories, workflow_event, idempotency_record
+  adapter/web/            IdempotencyFilter (UNIQUE(scope,key) + fingerprint)</code></pre>
+<h3>โค้ดย่อ (illustrative ไม่ได้ compile จริง)</h3>
+<pre aria-label="java example"><code><span class="c">// domain: transition table คือที่มาของทั้ง guard และ allowedActions</span>
+enum Status { IN_PROGRESS, AWAITING_CONFIRMATION, CONFIRMING, CONFIRMED, REJECTED, CANCELLING, CANCELLED, NEEDS_ATTENTION }
+enum Action { SUBMIT_PERSONAL_INFO, SUBMIT_INCOME, SUBMIT_DOCUMENTS, CONFIRM, CANCEL }
+
+Set&lt;Action&gt; allowedActions() { return Transitions.allowed(status, completedSteps); } <span class="c">// + role guards</span>
+void apply(Action a) { status = Transitions.next(status, a); }  <span class="c">// ไม่อนุญาต → IllegalTransitionException → 409</span></code></pre>
+<pre aria-label="java example"><code><span class="c">// use case: เช็ค version → transition → audit → event ทั้งหมดอยู่ใน local tx เดียว</span>
+@Transactional
+public LoanApplication submitIncome(String id, long expectedVersion, IncomeRequest body) {
+  var app = repo.findById(id).orElseThrow(NotFound::new);
+  if (app.version() != expectedVersion) throw new PreconditionFailed(app);   <span class="c">// → 412</span>
+  app.submitIncome(body);                                                     <span class="c">// → 409 ถ้าผิด status</span>
+  audit.append(app, "STEP_SUBMITTED", body);
+  events.publishEvent(new StepSubmitted(app.id(), "INCOME", app.version()));  <span class="c">// Modulith registry</span>
+  return app;                                                                 <span class="c">// @Version bump ตอน flush</span>
+}
+
+<span class="c">// outbound adapter: รันหลัง commit แบบ at-least-once จึงต้องใช้ message ID ที่ deterministic</span>
+@ApplicationModuleListener
+void on(StepSubmitted e) { workflow.signalStep(e.id(), e.step(), e.id() + ":" + e.step() + ":" + e.version()); }</code></pre>
+<p><b><span class="tag t-inf">Inference</span> ข้อแลกเปลี่ยนเรื่องลำดับ:</b> แบบที่แสดงข้างบนคือ "save ก่อน แล้วค่อยส่ง engine ผ่าน outbox" ข้อดีคือ DB เป็น source of truth และ engine ตามมาทีหลัง ข้อเสียคือ API จะรู้ไม่ได้ว่า engine ปฏิเสธหรือไม่ อีกแบบคือ "correlate แบบ sync ก่อน แล้วค่อย save" ซึ่งตอบ error ของ engine ได้ทันที แต่ถ้า DB commit ล้มเหลวหลังจากนั้น engine จะนำหน้าแอปไปแล้ว ต้องมี reconciliation มาช่วย <b>ห้ามเรียก <code>CamundaClient</code> ภายใน <code>@Transactional</code> แล้วคิดว่า rollback จะย้อนคำสั่งไปที่ engine ได้</b> ฝั่ง <code>@JobWorker</code> ที่ส่งผลกลับมาต้อง idempotent เช่น "อยู่ใน target status แล้วก็ no-op" เพราะ job ถูก activate แบบ at-least-once <b><span class="tag t-blog">Vendor/Blog</span></b> ไม่มีหน้า official ของ Camunda ที่แนะนำ outbox หน้า C8 พูดแค่ว่า "no joined transaction" + idempotency (<a href="https://docs.camunda.io/docs/components/best-practices/development/dealing-with-problems-and-exceptions/" target="_blank" rel="noopener">Deal with problems</a>) ส่วน pattern outbox มาจาก <a href="https://microservices.io/patterns/data/transactional-outbox.html" target="_blank" rel="noopener">microservices.io</a> และ Spring Modulith docs ยอมรับเองว่า native externalization "lacks critical features" ของ outbox เต็มรูปแบบ (<a href="https://docs.spring.io/spring-modulith/reference/events.html" target="_blank" rel="noopener">Spring Modulith events</a>)</p>
+<p><b><span class="tag t-inf">Inference</span> Testing:</b> ใช้ unit test สำหรับ transition table, <code>@WebMvcTest</code> สำหรับ ProblemDetail/ETag/428/412, <code>@DataJpaTest</code> + Testcontainers สำหรับ <code>@Version</code> และ <code>@CamundaSpringProcessTest</code> สำหรับ BPMN + worker + adapter (<a href="https://docs.camunda.io/docs/apis-tools/testing/getting-started/" target="_blank" rel="noopener">Camunda Process Test</a>) และเขียน scenario ที่ assert ทั้ง status ของ aggregate และตำแหน่งใน BPMN ไปพร้อมกัน เพื่อจับ drift ระหว่าง transition table กับ BPMN</p>
+<div class="callout"><span class="lbl">กฎตัดสินใจ</span><p>ถ้าเป็นกฎว่า *client กดอะไรได้ตอนนี้* ให้อยู่ใน aggregate ถ้าเป็นกฎว่า *อะไรจะเกิดต่อไปตามเวลาหรือตามระบบอื่น* (timer, parallel, retry, compensation) ให้อยู่ใน BPMN และให้สองฝั่งสื่อสารกันผ่าน outbox (แอปไป engine) กับ worker (engine กลับมาที่แอป) เท่านั้น</p></div>
+</section>
+<section id="conclusion">
+<div class="sec-head"><span class="step">09 · สรุป</span><h2>Conclusion</h2></div>
+<p>เรื่องที่ชัดขึ้นจากการรวบรวมหลักฐานคือ <b>ปัญหาหลักไม่ใช่ REST style แต่เป็นเรื่องใครเป็นเจ้าของสถานะ</b> guideline ทุกตระกูลชี้มาที่ business resource เหมือนกัน และ Camunda 8 บังคับให้แยก "สถานะที่ client เห็น" ออกจาก "สถานะของ orchestration" อยู่แล้ว เพราะ read API ของมันเป็น eventually consistent และไม่มี transaction ร่วมกับแอป เมื่อยอมรับข้อนี้ได้ ส่วนที่เหลือจะตามมาเอง <code>@Version</code> กลายเป็นทั้ง ETag และ optimistic lock, transition table กลายเป็นทั้ง guard (409) และ <code>allowedActions</code>, และ outbox กับ worker กลายเป็นสองทิศทางเพียงทางเดียวที่แอปคุยกับ engine ข้อแลกเปลี่ยนที่ต้องยอมรับคือกฎบางส่วนจะซ้ำกันระหว่าง aggregate กับ BPMN ซึ่งต้องคุมด้วย process test ไม่ใช่ด้วยการโยนทุกอย่างไปให้ engine</p>
+<p>ในทางปฏิบัติ งานที่ต้องทำก่อนเขียนโค้ดคือ <b>ตัดสินใจเรื่อง status code ที่แหล่งขัดกันให้จบ แล้วเขียนลง contract</b> (409 หรือ 400, 412 หรือ 409, 400 หรือ 422) และ <b>ออกแบบให้ step ก่อน confirm เป็น draft ที่ไม่มี side effect</b> เพราะสองเรื่องนี้กำหนดว่า client จะซับซ้อนแค่ไหนและ saga จะใหญ่แค่ไหน</p>
+</section>
+<section id="gaps">
+<div class="sec-head"><span class="step">10 · Open questions</span><h2>Open questions / gaps</h2></div>
+<p><b>เรื่องเวอร์ชันและ compatibility:</b> เอกสารของ Camunda ยังขัดกันเองว่าถอด Spring Zeebe SDK ออกใน 8.10 แล้วหรือยัง ยังไม่ได้ตรวจว่า Boot 4.1 จัดการเวอร์ชัน Spring HATEOAS และ Spring Modulith ตัวไหน ยังไม่ได้ตรวจว่ามี artifact <code>camunda-process-test-spring-boot-4</code> แยกหรือไม่ และยังไม่ได้ตรวจว่า community idempotency starter ใช้กับ Boot 4 / Jackson 3 ได้หรือไม่ (ถือว่ายังไม่ผ่านการตรวจสอบ)</p>
+<p><b>เรื่อง Camunda API:</b> method builder ของ <code>CamundaClient</code> 8.10 สำหรับ create, correlate และ publish (เช่น <code>newCorrelateMessageCommand</code>) ยังอ้างจาก Javadoc ยุค Zeebe มีเพียงชื่อ method ของ user task ที่เปลี่ยนแล้วที่ยืนยันได้ ยังไม่ได้ตรวจ error body ของ <code>/v2/messages/correlation</code> เมื่อไม่มีอะไร match, TTL default ของ publish, timeout ฝั่ง server ของ <code>awaitCompletion</code> และตัวเลข lag ของ exporter ยังไม่ได้ตรวจว่า uniqueness ของ business ID เป็น atomic เมื่อ create พร้อมกันข้าม partition หรือไม่ และหน้าเอกสารไม่ได้ระบุชัดว่าการ cancel process instance ข้าม compensation handler ส่วนที่รายงานนี้แนะนำให้ "cancel ผ่าน message" เป็น inference ที่ต้องทดลองยืนยัน</p>
+<p><b>เรื่องแนวทางที่ไม่มีแหล่ง official รองรับ:</b> Camunda ไม่มีหน้าใดแนะนำโดยตรงว่าจะ model wizard หลายหน้าอย่างไร (user task, message หรือให้แอปถือข้อมูล) ไม่ได้บอกว่า business API ควรแสดง incident หรือ BPMN error ให้ client อย่างไร ไม่ได้กำหนด pattern "202 + polling" และไม่ได้แนะนำ outbox หรือ ports/adapters ทั้งหมดนี้เป็นข้อสรุปของผู้เขียน ส่วน Google, Azure และ Zalando ไม่มีฝั่งใดตั้งชื่อ field <code>allowedActions</code> ไว้ และไม่มี status code มาตรฐานสำหรับ "step ก่อนหน้ายัง process แบบ async อยู่" (409 เป็นแค่ตัวที่ใกล้ที่สุด)</p>
+<p><b>เรื่อง Spring ที่ยังต้อง spike:</b> ชื่อ exception ที่แน่นอนเมื่อ version ชนกันใน Spring Data 4.x (คาดว่าเป็น <code>ObjectOptimisticLockingFailureException</code>) ชื่อ property <code>spring.mvc.problemdetails.enabled</code> ใน Boot 4 พฤติกรรมของ springdoc 3.x เมื่อใช้ Jackson 3 + <code>@JsonSubTypes</code> + discriminator การใช้ Bean Validation groups กับ <code>@RequestBody</code> ใน Spring 7 และ Spring HATEOAS 3.x มี <code>addIf</code>/<code>Links.andIf</code> หรือไม่ ยังไม่ได้วัดว่า OpenAPI generator แต่ละตัวรองรับ <code>oneOf</code> ได้ดีแค่ไหน ส่วนหัวข้อ common endpoint ยังมีสามเรื่องที่ไม่ได้ยืนยัน: HAL-FORMS spec ต้นฉบับเปิดไม่ได้ (TLS error) จึงยังไม่ได้ยืนยันว่า spec ไม่มี construct สำหรับ union, ใน Apigee ยังไม่ได้ตรวจลำดับการ match เมื่อ flow <code>/steps/*</code> กับ <code>/steps/income</code> ทับกัน, และ metric ของ Spring MVC ยังไม่ได้ทดลองว่าการเพิ่ม tag <code>step</code> ทำผ่าน <code>ObservationConvention</code> ได้ตามที่คาดไว้</p>
+<p><b>เรื่องมาตรฐานที่ยังเปลี่ยนได้:</b> <code>Idempotency-Key</code> ยังเป็น draft-09 ที่ยังไม่ผ่าน IESG review และยังไม่มี AD หรือ shepherd ดังนั้น status code (400/422/409) อาจเปลี่ยนก่อนเป็น RFC ยังไม่ได้ยืนยันว่า Stripe ใช้ status code อะไรเมื่อ "parameters differ" และยังไม่ได้ดู Microsoft Graph guidelines (bound actions) กับ HAL-FORMS spec ฉบับต้นทาง</p>
+</section>
+
+<footer class="small muted">ค้นคว้าเมื่อ 15 ธันวาคม 2026 · ฉบับ Markdown: <code>reports/API design สำหรับ Camunda workflow.md</code> · research notes: <code>research_notes/API design สำหรับ Camunda workflow/</code></footer>
+
+</div>
+</body>
+</html>

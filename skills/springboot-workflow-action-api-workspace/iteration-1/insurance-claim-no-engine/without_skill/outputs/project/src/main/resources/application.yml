@@ -1,0 +1,12 @@
+spring:
+  application:
+    name: claim-api
+  datasource:
+    url: jdbc:h2:mem:claims;DB_CLOSE_DELAY=-1
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: create-drop   # POC only; use Flyway/Liquibase migrations in real environments
+  mvc:
+    problemdetails:
+      enabled: true

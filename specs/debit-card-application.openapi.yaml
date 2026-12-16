@@ -1,0 +1,784 @@
+openapi: 3.1.0
+info:
+  title: Debit Card Application API (Option B)
+  version: 0.1.0
+  summary: Status-driven debit card application with one action endpoint.
+  description: |
+    Status-driven API for applying for a debit card, built on the "Option B" design:
+    every step is `POST /debit-card-applications/{applicationId}/actions` with body `{action, data}`.
+
+    ## Flow
+    | # | Step | `action` | From status | To status |
+    |---|------|----------|-------------|-----------|
+    | 1 | Check risk level | `CHECK_RISK_LEVEL` | `DRAFT` | `RISK_CHECKED`, or `REJECTED` when the risk level is `HIGH` |
+    | 2 | Accept market conduct | `ACCEPT_MARKET_CONDUCT` | `RISK_CHECKED` | `MARKET_CONDUCT_ACCEPTED` |
+    | 3 | Accept PDPA consent | `ACCEPT_PDPA_CONSENT` | `MARKET_CONDUCT_ACCEPTED` | `PDPA_CONSENT_ACCEPTED` |
+    | 4 | Check DOPA | `VERIFY_DOPA` | `PDPA_CONSENT_ACCEPTED` | `DOPA_VERIFIED`; on a mismatch the status stays; after 3 mismatches `REJECTED` |
+    | 5 | Confirm | `CONFIRM` | `DOPA_VERIFIED` | `CONFIRMED` |
+    | - | Cancel | `CANCEL` | any non-final status | `CANCELLED` |
+
+    `CONFIRMED`, `REJECTED` and `CANCELLED` are final. Steps cannot be skipped or repeated: an action
+    from the wrong status gets 409 with the current `allowedActions`.
+
+    ## Rules for every action call
+    - **`If-Match` is required.** Send the `ETag` from the last response. Missing gives 428; a stale
+      value gives 412 with the current `ETag`. Strong comparison only: `W/"…"` never matches.
+    - **`Idempotency-Key` is required.** A retry with the same key and the same body replays the first
+      response with `Idempotent-Replayed: true`. The same key with a different body gives 422. Keys are
+      scoped to the caller and the application.
+    - **`data` is strict.** Fields that don't belong to the action give 400 with a JSON Pointer such
+      as `/data/citizenId`. A missing `data` counts as `{}`.
+    - **Errors** are RFC 9457 `application/problem+json` with a stable `type`.
+    - **Check order:** unknown action (400) → role (403) → `data` (400) → idempotency (replay or 422)
+      → application visible to caller (404) → `If-Match` (412) → status (409) → external check (503)
+      → state change.
+
+    ## Assumptions (confirm with the business)
+    - **"papa"** in the requirement is read as **PDPA consent** (Personal Data Protection Act).
+    - **"Check DOPA"** is the online ID card check with the Department of Provincial Administration
+      (citizen ID, laser code, Thai name, date of birth).
+    - **Risk level** is computed by the bank's risk engine from the customer profile; the client sends
+      no answers. `HIGH` ends the application as `REJECTED`. If high-risk customers should go to a
+      branch instead, add a `REFERRED` status.
+    - **DOPA mismatch** is a business result, not an error: the call returns 200, the status stays and
+      `attemptsRemaining` drops. After 3 mismatches the application becomes `REJECTED`.
+    - **Risk and DOPA are called synchronously** inside the action. If the external system is down
+      the API returns 503 with `Retry-After` and changes nothing; the client retries with the **same**
+      `Idempotency-Key` and `If-Match`.
+    - Only the customer who created the application (role `CUSTOMER`) can see or act on it; other
+      customers get 404.
+  contact:
+    name: API owner
+servers:
+  - url: https://api.example.com/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Debit card applications
+
+paths:
+  /debit-card-applications:
+    post:
+      tags: [Debit card applications]
+      operationId: createDebitCardApplication
+      summary: Start a debit card application (status DRAFT)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApplicationRequest'
+            examples:
+              create:
+                value:
+                  accountNumber: '1234567890'
+                  cardProductCode: DEBIT_STANDARD
+      responses:
+        '201':
+          description: Application created.
+          headers:
+            Location:
+              description: URL of the new application.
+              schema: { type: string, format: uri-reference }
+              example: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebitCardApplication'
+              examples:
+                draft:
+                  $ref: '#/components/examples/DraftApplication'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/IdempotencyKeyReused' }
+
+  /debit-card-applications/{applicationId}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    get:
+      tags: [Debit card applications]
+      operationId: getDebitCardApplication
+      summary: Read an application, its step results and allowed actions
+      responses:
+        '200':
+          description: Current state. Use the `ETag` as `If-Match` on the next action.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebitCardApplication'
+              examples:
+                dopaVerified:
+                  $ref: '#/components/examples/DopaVerifiedApplication'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /debit-card-applications/{applicationId}/actions:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    post:
+      tags: [Debit card applications]
+      operationId: performDebitCardApplicationAction
+      summary: Perform the next step (or cancel)
+      description: |
+        One endpoint for all steps. `action` chooses the step and `data` carries only that step's
+        fields. Read `allowedActions` from the last response to know what can be sent next.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionRequest'
+            examples:
+              checkRiskLevel:
+                summary: Step 1 - check risk level
+                value:
+                  action: CHECK_RISK_LEVEL
+                  data: {}
+              acceptMarketConduct:
+                summary: Step 2 - accept market conduct disclosure
+                value:
+                  action: ACCEPT_MARKET_CONDUCT
+                  data:
+                    disclosureId: MC-DEBIT-STANDARD
+                    disclosureVersion: '2026.03'
+                    accepted: true
+              acceptPdpaConsent:
+                summary: Step 3 - accept PDPA consent
+                value:
+                  action: ACCEPT_PDPA_CONSENT
+                  data:
+                    consentVersion: '2026.01'
+                    purposes:
+                      - purposeCode: CARD_ISSUANCE
+                        granted: true
+                      - purposeCode: MARKETING
+                        granted: false
+              verifyDopa:
+                summary: Step 4 - verify ID card with DOPA
+                value:
+                  action: VERIFY_DOPA
+                  data:
+                    citizenId: '1103700123458'
+                    laserCode: JT1234567890
+                    firstNameTh: สมชาย
+                    lastNameTh: ใจดี
+                    dateOfBirth: '1990-05-17'
+              confirm:
+                summary: Step 5 - confirm
+                value:
+                  action: CONFIRM
+                  data:
+                    termsAccepted: true
+              cancel:
+                summary: Cancel from any non-final status
+                value:
+                  action: CANCEL
+                  data:
+                    reason: Changed my mind
+      responses:
+        '200':
+          description: |
+            Action accepted, or replayed from an earlier call with the same `Idempotency-Key`.
+            For `VERIFY_DOPA` a mismatch is also 200: check `steps.dopa.result`.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebitCardApplication'
+              examples:
+                afterRiskCheck:
+                  $ref: '#/components/examples/RiskCheckedApplication'
+                rejectedHighRisk:
+                  $ref: '#/components/examples/RejectedHighRiskApplication'
+                dopaMismatch:
+                  $ref: '#/components/examples/DopaMismatchApplication'
+                dopaVerified:
+                  $ref: '#/components/examples/DopaVerifiedApplication'
+                confirmed:
+                  $ref: '#/components/examples/ConfirmedApplication'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ActionNotAllowed' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/IdempotencyKeyReused' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Customer access token. The subject is the customer id; role `CUSTOMER`.
+
+  parameters:
+    ApplicationId:
+      name: applicationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: '`ETag` from the last response, e.g. `"3"`. Missing → 428, stale → 412.'
+      schema: { type: string, pattern: '^"[0-9]+"$|^\*$' }
+      example: '"3"'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Unique per intended operation (a new UUID per user tap, reused on retries of that tap).
+        Same key + same body → replay; same key + different body → 422. Kept for 24 hours.
+      schema: { type: string, pattern: '^[A-Za-z0-9_\-:.]{8,128}$' }
+      example: 0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b77
+
+  headers:
+    ETag:
+      description: Strong ETag of the application version. Send it back as `If-Match`.
+      schema: { type: string }
+      example: '"4"'
+    IdempotentReplayed:
+      description: '`true` when this response is a replay of an earlier call with the same key.'
+      schema: { type: string, enum: ['true'] }
+
+  schemas:
+    CreateApplicationRequest:
+      type: object
+      additionalProperties: false
+      required: [accountNumber, cardProductCode]
+      properties:
+        accountNumber:
+          description: Savings or current account the card will be linked to; must belong to the caller.
+          type: string
+          pattern: '^[0-9]{10}$'
+        cardProductCode:
+          type: string
+          enum: [DEBIT_STANDARD, DEBIT_PLATINUM]
+
+    ApplicationStatus:
+      type: string
+      enum:
+        - DRAFT
+        - RISK_CHECKED
+        - MARKET_CONDUCT_ACCEPTED
+        - PDPA_CONSENT_ACCEPTED
+        - DOPA_VERIFIED
+        - CONFIRMED
+        - REJECTED
+        - CANCELLED
+
+    ActionName:
+      type: string
+      enum:
+        - CHECK_RISK_LEVEL
+        - ACCEPT_MARKET_CONDUCT
+        - ACCEPT_PDPA_CONSENT
+        - VERIFY_DOPA
+        - CONFIRM
+        - CANCEL
+
+    ActionRequest:
+      description: Envelope. `action` selects which `data` schema applies.
+      oneOf:
+        - $ref: '#/components/schemas/CheckRiskLevelAction'
+        - $ref: '#/components/schemas/AcceptMarketConductAction'
+        - $ref: '#/components/schemas/AcceptPdpaConsentAction'
+        - $ref: '#/components/schemas/VerifyDopaAction'
+        - $ref: '#/components/schemas/ConfirmAction'
+        - $ref: '#/components/schemas/CancelAction'
+      discriminator:
+        propertyName: action
+        mapping:
+          CHECK_RISK_LEVEL: '#/components/schemas/CheckRiskLevelAction'
+          ACCEPT_MARKET_CONDUCT: '#/components/schemas/AcceptMarketConductAction'
+          ACCEPT_PDPA_CONSENT: '#/components/schemas/AcceptPdpaConsentAction'
+          VERIFY_DOPA: '#/components/schemas/VerifyDopaAction'
+          CONFIRM: '#/components/schemas/ConfirmAction'
+          CANCEL: '#/components/schemas/CancelAction'
+
+    CheckRiskLevelAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { const: CHECK_RISK_LEVEL }
+        data:
+          description: No input; the risk engine uses the customer profile.
+          type: object
+          additionalProperties: false
+          maxProperties: 0
+
+    AcceptMarketConductAction:
+      type: object
+      additionalProperties: false
+      required: [action, data]
+      properties:
+        action: { const: ACCEPT_MARKET_CONDUCT }
+        data:
+          type: object
+          additionalProperties: false
+          required: [disclosureId, disclosureVersion, accepted]
+          properties:
+            disclosureId:
+              description: Market conduct disclosure (product facts and fees) that was shown to the customer.
+              type: string
+              maxLength: 64
+            disclosureVersion:
+              description: Must be the current version for the card product, otherwise 400.
+              type: string
+              maxLength: 32
+            accepted:
+              const: true
+
+    AcceptPdpaConsentAction:
+      type: object
+      additionalProperties: false
+      required: [action, data]
+      properties:
+        action: { const: ACCEPT_PDPA_CONSENT }
+        data:
+          type: object
+          additionalProperties: false
+          required: [consentVersion, purposes]
+          properties:
+            consentVersion:
+              description: Must be the current consent version, otherwise 400.
+              type: string
+              maxLength: 32
+            purposes:
+              description: |
+                One entry per purpose shown. Required purposes (e.g. `CARD_ISSUANCE`) must be
+                `granted: true`; optional ones (e.g. `MARKETING`) may be `false`.
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/ConsentPurpose'
+
+    ConsentPurpose:
+      type: object
+      additionalProperties: false
+      required: [purposeCode, granted]
+      properties:
+        purposeCode:
+          type: string
+          enum: [CARD_ISSUANCE, MARKETING, THIRD_PARTY_SHARING]
+        granted:
+          type: boolean
+
+    VerifyDopaAction:
+      type: object
+      additionalProperties: false
+      required: [action, data]
+      properties:
+        action: { const: VERIFY_DOPA }
+        data:
+          type: object
+          additionalProperties: false
+          required: [citizenId, laserCode, firstNameTh, lastNameTh, dateOfBirth]
+          properties:
+            citizenId:
+              description: 13-digit Thai citizen ID; the server also checks the check digit.
+              type: string
+              pattern: '^[0-9]{13}$'
+            laserCode:
+              description: Laser code on the back of the ID card, without dashes (2 letters + 10 digits).
+              type: string
+              pattern: '^[A-Z]{2}[0-9]{10}$'
+            firstNameTh:
+              type: string
+              minLength: 1
+              maxLength: 100
+            lastNameTh:
+              type: string
+              minLength: 1
+              maxLength: 100
+            dateOfBirth:
+              description: Gregorian ISO date; the server converts it for DOPA.
+              type: string
+              format: date
+
+    ConfirmAction:
+      type: object
+      additionalProperties: false
+      required: [action, data]
+      properties:
+        action: { const: CONFIRM }
+        data:
+          type: object
+          additionalProperties: false
+          required: [termsAccepted]
+          properties:
+            termsAccepted:
+              description: Acceptance of the card terms and conditions shown on the summary screen.
+              const: true
+
+    CancelAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { const: CANCEL }
+        data:
+          type: object
+          additionalProperties: false
+          properties:
+            reason:
+              type: string
+              maxLength: 500
+
+    DebitCardApplication:
+      type: object
+      required: [id, status, accountNumberMasked, cardProductCode, steps, allowedActions, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/ApplicationStatus' }
+        accountNumberMasked:
+          type: string
+          examples: ['******7890']
+        cardProductCode:
+          type: string
+        steps:
+          $ref: '#/components/schemas/StepResults'
+        rejection:
+          description: Present only when `status` is `REJECTED`.
+          $ref: '#/components/schemas/Rejection'
+        allowedActions:
+          description: Actions the caller can send now, computed from the status and the caller's role.
+          type: array
+          items:
+            $ref: '#/components/schemas/AllowedAction'
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    StepResults:
+      type: object
+      description: Results of completed steps; a step not done yet is absent.
+      properties:
+        riskCheck:
+          type: object
+          required: [riskLevel, checkedAt]
+          properties:
+            riskLevel: { type: string, enum: [LOW, MEDIUM, HIGH] }
+            checkedAt: { type: string, format: date-time }
+        marketConduct:
+          type: object
+          required: [disclosureId, disclosureVersion, acceptedAt]
+          properties:
+            disclosureId: { type: string }
+            disclosureVersion: { type: string }
+            acceptedAt: { type: string, format: date-time }
+        pdpaConsent:
+          type: object
+          required: [consentVersion, purposes, acceptedAt]
+          properties:
+            consentVersion: { type: string }
+            purposes:
+              type: array
+              items: { $ref: '#/components/schemas/ConsentPurpose' }
+            acceptedAt: { type: string, format: date-time }
+        dopa:
+          type: object
+          required: [result, attemptsRemaining, checkedAt]
+          properties:
+            result: { type: string, enum: [MATCHED, NOT_MATCHED] }
+            citizenIdMasked:
+              type: string
+              examples: ['x-xxxx-xxxxx-45-8']
+            attemptsRemaining: { type: integer, minimum: 0, maximum: 3 }
+            checkedAt: { type: string, format: date-time }
+        confirmation:
+          type: object
+          required: [confirmedAt]
+          properties:
+            confirmedAt: { type: string, format: date-time }
+
+    Rejection:
+      type: object
+      required: [reasonCode, rejectedAt]
+      properties:
+        reasonCode: { type: string, enum: [HIGH_RISK, DOPA_ATTEMPTS_EXCEEDED] }
+        rejectedAt: { type: string, format: date-time }
+
+    AllowedAction:
+      type: object
+      required: [action, method, href]
+      properties:
+        action: { $ref: '#/components/schemas/ActionName' }
+        method: { type: string, const: POST }
+        href: { type: string, format: uri-reference }
+
+    Problem:
+      description: RFC 9457 problem details.
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Stable identifier; clients switch on this, not on `detail`.
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        errors:
+          description: Field errors for `invalid-payload`.
+          type: array
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer:
+                description: JSON Pointer into the request body, e.g. `/data/citizenId`.
+                type: string
+              detail: { type: string }
+        currentStatus:
+          description: For `action-not-allowed`.
+          $ref: '#/components/schemas/ApplicationStatus'
+        allowedActions:
+          description: For `action-not-allowed`.
+          type: array
+          items: { $ref: '#/components/schemas/ActionName' }
+
+  responses:
+    BadRequest:
+      description: |
+        `invalid-payload` (field errors with `pointer`), `unknown-action`, or `invalid-idempotency-key`.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            invalidPayload:
+              value:
+                type: https://api.example.com/problems/invalid-payload
+                title: Invalid action data
+                status: 400
+                detail: The data for VERIFY_DOPA is invalid.
+                errors:
+                  - pointer: /data/citizenId
+                    detail: must match "^[0-9]{13}$"
+            unknownField:
+              summary: A field that belongs to another action
+              value:
+                type: https://api.example.com/problems/invalid-payload
+                title: Invalid action data
+                status: 400
+                detail: The data for ACCEPT_MARKET_CONDUCT is invalid.
+                errors:
+                  - pointer: /data/citizenId
+                    detail: Unrecognized field "citizenId"
+            unknownAction:
+              value:
+                type: https://api.example.com/problems/unknown-action
+                title: Unknown action
+                status: 400
+                detail: 'Action "APPROVE" does not exist.'
+    Unauthorized:
+      description: Missing or invalid access token.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/unauthorized
+            title: Unauthorized
+            status: 401
+    Forbidden:
+      description: The caller's role may not perform this action (`forbidden-action`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/forbidden-action
+            title: Action not permitted for your role
+            status: 403
+    NotFound:
+      description: No such application, or it belongs to another customer.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/not-found
+            title: Application not found
+            status: 404
+    ActionNotAllowed:
+      description: The action is not allowed in the current status (e.g. skipping a step).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/action-not-allowed
+            title: Action not allowed in current status
+            status: 409
+            detail: VERIFY_DOPA is not allowed when status is RISK_CHECKED.
+            currentStatus: RISK_CHECKED
+            allowedActions: [ACCEPT_MARKET_CONDUCT, CANCEL]
+    PreconditionFailed:
+      description: '`If-Match` does not match the current version. Re-read the application and retry.'
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/precondition-failed
+            title: Application was changed
+            status: 412
+            detail: 'If-Match "2" does not match current version "3".'
+    PreconditionRequired:
+      description: '`If-Match` header is missing.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/precondition-required
+            title: If-Match required
+            status: 428
+    IdempotencyKeyReused:
+      description: The `Idempotency-Key` was already used with a different request body.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/idempotency-key-reused
+            title: Idempotency-Key reused with a different request
+            status: 422
+    DependencyUnavailable:
+      description: |
+        The risk engine or DOPA did not answer. Nothing changed. Retry after `Retry-After` seconds with
+        the same `Idempotency-Key` and `If-Match`.
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+          example: 5
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://api.example.com/problems/dependency-unavailable
+            title: Verification service unavailable
+            status: 503
+            detail: DOPA did not respond in time.
+
+  examples:
+    DraftApplication:
+      value:
+        id: 6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11
+        status: DRAFT
+        accountNumberMasked: '******7890'
+        cardProductCode: DEBIT_STANDARD
+        steps: {}
+        allowedActions:
+          - { action: CHECK_RISK_LEVEL, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+          - { action: CANCEL, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+        createdAt: '2026-12-16T09:00:00Z'
+        updatedAt: '2026-12-16T09:00:00Z'
+    RiskCheckedApplication:
+      value:
+        id: 6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11
+        status: RISK_CHECKED
+        accountNumberMasked: '******7890'
+        cardProductCode: DEBIT_STANDARD
+        steps:
+          riskCheck: { riskLevel: LOW, checkedAt: '2026-12-16T09:00:05Z' }
+        allowedActions:
+          - { action: ACCEPT_MARKET_CONDUCT, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+          - { action: CANCEL, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+        createdAt: '2026-12-16T09:00:00Z'
+        updatedAt: '2026-12-16T09:00:05Z'
+    RejectedHighRiskApplication:
+      value:
+        id: 6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11
+        status: REJECTED
+        accountNumberMasked: '******7890'
+        cardProductCode: DEBIT_STANDARD
+        steps:
+          riskCheck: { riskLevel: HIGH, checkedAt: '2026-12-16T09:00:05Z' }
+        rejection: { reasonCode: HIGH_RISK, rejectedAt: '2026-12-16T09:00:05Z' }
+        allowedActions: []
+        createdAt: '2026-12-16T09:00:00Z'
+        updatedAt: '2026-12-16T09:00:05Z'
+    DopaMismatchApplication:
+      value:
+        id: 6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11
+        status: PDPA_CONSENT_ACCEPTED
+        accountNumberMasked: '******7890'
+        cardProductCode: DEBIT_STANDARD
+        steps:
+          riskCheck: { riskLevel: LOW, checkedAt: '2026-12-16T09:00:05Z' }
+          marketConduct: { disclosureId: MC-DEBIT-STANDARD, disclosureVersion: '2026.03', acceptedAt: '2026-12-16T09:01:00Z' }
+          pdpaConsent:
+            consentVersion: '2026.01'
+            purposes:
+              - { purposeCode: CARD_ISSUANCE, granted: true }
+              - { purposeCode: MARKETING, granted: false }
+            acceptedAt: '2026-12-16T09:02:00Z'
+          dopa: { result: NOT_MATCHED, citizenIdMasked: x-xxxx-xxxxx-45-8, attemptsRemaining: 2, checkedAt: '2026-12-16T09:03:00Z' }
+        allowedActions:
+          - { action: VERIFY_DOPA, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+          - { action: CANCEL, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+        createdAt: '2026-12-16T09:00:00Z'
+        updatedAt: '2026-12-16T09:03:00Z'
+    DopaVerifiedApplication:
+      value:
+        id: 6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11
+        status: DOPA_VERIFIED
+        accountNumberMasked: '******7890'
+        cardProductCode: DEBIT_STANDARD
+        steps:
+          riskCheck: { riskLevel: LOW, checkedAt: '2026-12-16T09:00:05Z' }
+          marketConduct: { disclosureId: MC-DEBIT-STANDARD, disclosureVersion: '2026.03', acceptedAt: '2026-12-16T09:01:00Z' }
+          pdpaConsent:
+            consentVersion: '2026.01'
+            purposes:
+              - { purposeCode: CARD_ISSUANCE, granted: true }
+              - { purposeCode: MARKETING, granted: false }
+            acceptedAt: '2026-12-16T09:02:00Z'
+          dopa: { result: MATCHED, citizenIdMasked: x-xxxx-xxxxx-45-8, attemptsRemaining: 2, checkedAt: '2026-12-16T09:04:00Z' }
+        allowedActions:
+          - { action: CONFIRM, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+          - { action: CANCEL, method: POST, href: /v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions }
+        createdAt: '2026-12-16T09:00:00Z'
+        updatedAt: '2026-12-16T09:04:00Z'
+    ConfirmedApplication:
+      value:
+        id: 6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11
+        status: CONFIRMED
+        accountNumberMasked: '******7890'
+        cardProductCode: DEBIT_STANDARD
+        steps:
+          riskCheck: { riskLevel: LOW, checkedAt: '2026-12-16T09:00:05Z' }
+          marketConduct: { disclosureId: MC-DEBIT-STANDARD, disclosureVersion: '2026.03', acceptedAt: '2026-12-16T09:01:00Z' }
+          pdpaConsent:
+            consentVersion: '2026.01'
+            purposes:
+              - { purposeCode: CARD_ISSUANCE, granted: true }
+              - { purposeCode: MARKETING, granted: false }
+            acceptedAt: '2026-12-16T09:02:00Z'
+          dopa: { result: MATCHED, citizenIdMasked: x-xxxx-xxxxx-45-8, attemptsRemaining: 2, checkedAt: '2026-12-16T09:04:00Z' }
+          confirmation: { confirmedAt: '2026-12-16T09:05:00Z' }
+        allowedActions: []
+        createdAt: '2026-12-16T09:00:00Z'
+        updatedAt: '2026-12-16T09:05:00Z'

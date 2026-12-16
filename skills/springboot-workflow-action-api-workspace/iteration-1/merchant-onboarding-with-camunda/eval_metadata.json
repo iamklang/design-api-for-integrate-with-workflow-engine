@@ -1,0 +1,17 @@
+{
+  "eval_name": "merchant-onboarding-with-camunda",
+  "prompt": "สร้าง Spring Boot 4.1.3 project ใหม่ (Java 21, Maven) สำหรับ API workflow ของ merchant onboarding: ร้านค้า (role MERCHANT) เปิดคำขอ แล้ว submit ข้อมูลทีละ step คือ business info (ชื่อร้าน, เลขทะเบียนนิติบุคคล 13 หลัก), bank account (รหัสธนาคาร, เลขบัญชี 10-12 หลัก), KYC documents (รายการ document id อย่างน้อย 1) แล้ว SUBMIT ในขั้นสุดท้าย (ต้องยอมรับเงื่อนไข). ร้านค้า WITHDRAW ได้ก่อน submit ส่วน reviewer (role REVIEWER) REJECT ได้หลัง submit พร้อมเหตุผล. อยากได้ endpoint เดียวที่รับ action ใน body และเมื่อ SUBMIT หรือ REJECT ให้แจ้ง Camunda 8 (camunda-spring-boot-starter 8.10.0). เขียน test ให้ครบและรัน test ให้ผ่าน เครื่องนี้ offline ให้ใช้ mvn -o (dependency อยู่ใน ~/.m2 แล้ว รวม spring-modulith 2.2.0) ใช้ H2 สำหรับ test",
+  "assertions": [
+    "The generated Maven project's test suite passes offline (mvn -o test exits 0 with at least one test run)",
+    "scripts/check_invariants.py reports 0 FAIL on the generated project",
+    "The API exposes a single POST .../{id}/actions endpoint whose body names the action",
+    "Action data is bound strictly: an unknown or other-action field is rejected rather than silently ignored",
+    "A state-changing action without If-Match is answered 428 and with a stale ETag 412",
+    "Reusing an Idempotency-Key with a different payload is answered 422 and the same payload is replayed",
+    "Responses include allowedActions derived from the current status (and the caller's role)",
+    "Errors are RFC 9457 problem details with a stable type URI",
+    "Camunda is called only after the business transaction commits (outbox/after-commit listener), never from inside a @Transactional use case",
+    "The test suite runs without a Camunda broker (client disabled or port mocked)",
+    "The business registration number is validated as exactly 13 digits"
+  ]
+}
