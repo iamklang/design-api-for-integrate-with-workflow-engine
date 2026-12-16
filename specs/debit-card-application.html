@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debit card application API</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column. Flow → endpoints → action payloads → response model → errors → assumptions. Wide tables and code scroll inside their own boxes. */
+:root {
+  --bg: #F3F6F7; --surface: #FFFFFF; --ink: #14212A; --muted: #566670;
+  --line: #D6DFE3; --line-strong: #B5C4CA;
+  --accent: #0E6A80; --accent-ink: #FFFFFF; --accent-soft: #DFEEF1;
+  --up: #1C7A43; --up-soft: #E1F2E7; --down: #B3372F; --down-soft: #F7E4E2; --unk: #8A5F0E; --unk-soft: #F5EBD6;
+  --code-bg: #EAF0F2;
+  --font-display: "Bai Jamjuree", "IBM Plex Sans Thai", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans Thai", "Noto Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E151A; --surface: #15212A; --ink: #E2EAEE; --muted: #93A4AE; --line: #263540; --line-strong: #37505D;
+    --accent: #5DBFD6; --accent-ink: #06222A; --accent-soft: #12303A;
+    --up: #5DCB8C; --up-soft: #12301E; --down: #F2867C; --down-soft: #3B1D1A; --unk: #E3B65C; --unk-soft: #342813;
+    --code-bg: #101A21; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E151A; --surface: #15212A; --ink: #E2EAEE; --muted: #93A4AE; --line: #263540; --line-strong: #37505D;
+  --accent: #5DBFD6; --accent-ink: #06222A; --accent-soft: #12303A;
+  --up: #5DCB8C; --up-soft: #12301E; --down: #F2867C; --down-soft: #3B1D1A; --unk: #E3B65C; --unk-soft: #342813;
+  --code-bg: #101A21; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.75; }
+.wrap {
+  max-width: 940px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 72px;
+  display: grid; gap: 56px;
+}
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.25; }
+h1 { font-size: clamp(2rem, 1.35rem + 2.6vw, 2.9rem); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; font-weight: 600; }
+h3 { font-size: 1.1rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+:not(pre) > code { background: var(--code-bg); padding: 0.05em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
+section { display: grid; gap: 18px; min-width: 0; scroll-margin-top: 16px; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.sec-head { display: grid; gap: 6px; }
+.sec-head .step { font-family: var(--font-mono); font-size: 0.8rem; color: var(--accent); letter-spacing: 0.05em; }
+.muted { color: var(--muted); }
+.small { font-size: 0.9rem; }
+
+header { display: grid; gap: 18px; }
+.lede { font-size: 1.15rem; max-width: 64ch; }
+.stamp { display: flex; flex-wrap: wrap; gap: 8px; }
+.stamp span { font-size: 0.82rem; border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.92rem; padding-top: 6px; border-top: 1px solid var(--line); }
+.toc a { text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+
+.triage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.triage > div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.triage h3 { display: flex; align-items: center; gap: 8px; }
+.triage ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.95rem; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.do { background: var(--accent); }
+.dot.warn { background: var(--unk); }
+.dot.no { background: var(--down); }
+
+.tag { display: inline-block; font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 0 8px; vertical-align: 0.12em; white-space: nowrap; border: 1px solid transparent; }
+.t-off { background: var(--up-soft); color: var(--up); }
+.t-blog { background: var(--unk-soft); color: var(--unk); }
+.t-inf { border-color: var(--line-strong); color: var(--muted); }
+
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; font-size: 0.82rem; color: var(--muted); background: var(--bg); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+tr.hl td { background: var(--accent-soft); }
+td .sub { display: block; font-size: 0.82rem; color: var(--muted); }
+
+.callout { border-left: 3px solid var(--unk); background: var(--unk-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; display: grid; gap: 6px; }
+.callout.fix { border-left-color: var(--accent); background: var(--accent-soft); }
+.callout.bad { border-left-color: var(--down); background: var(--down-soft); }
+
+pre { margin: 0; background: var(--code-bg); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; }
+pre .c { color: var(--muted); }
+
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.card .kind { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.card ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.95rem; }
+.big { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; }
+
+
+.steps { margin: 0; padding-left: 1.4em; display: grid; gap: 10px; }
+.steps li::marker { font-family: var(--font-mono); color: var(--accent); }
+.sources { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.92rem; }
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.cols > div { min-width: 0; display: grid; gap: 8px; align-content: start; }
+
+@media (max-width: 760px) {
+  .triage, .cols, .pair { grid-template-columns: minmax(0, 1fr); }
+  .inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) { .inputs { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+section > p { max-width: 74ch; }
+section > *, .op > *, details.ex { min-width: 0; }
+td code { overflow-wrap: anywhere; }
+td:first-child code { white-space: nowrap; overflow-wrap: normal; }
+.tbl table { min-width: 640px; }
+pre .lang { display: block; font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.op { min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin: 18px 0 26px; background: var(--surface); }
+.op-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+.op-head .path { font-family: var(--font-mono); font-size: 0.98rem; overflow-wrap: anywhere; }
+.verb { font-family: var(--font-mono); font-size: 0.78rem; font-weight: 600; border-radius: 6px; padding: 2px 9px; }
+.verb-post { background: var(--up-soft); color: var(--up); }
+.verb-get { background: var(--accent-soft); color: var(--accent); }
+.op h4 { margin: 18px 0 6px; font-family: var(--font-display); font-size: 0.95rem; }
+.req { font-family: var(--font-mono); font-size: 0.7rem; color: var(--down); margin-left: 4px; }
+.code-st { font-family: var(--font-mono); font-weight: 600; }
+.st-2 { color: var(--up); } .st-4 { color: var(--unk); } .st-5 { color: var(--down); }
+.flow { list-style: none; padding: 0; margin: 18px 0 6px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.flow li { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 12px 10px; display: grid; gap: 4px; align-content: start; min-width: 0; position: relative; }
+.flow .n { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); letter-spacing: 0.05em; }
+.flow .t { font-family: var(--font-display); font-weight: 600; }
+.flow code { font-size: 0.72rem; overflow-wrap: anywhere; }
+.flow .to { font-size: 0.78rem; color: var(--muted); }
+.flow li.last { border-color: var(--up); }
+@media (max-width: 860px) { .flow { grid-template-columns: minmax(0, 1fr); } }
+details.ex { margin: 8px 0; }
+details.ex summary { cursor: pointer; font-family: var(--font-mono); font-size: 0.82rem; color: var(--accent); }
+details.ex pre { margin-top: 8px; }
+.callout .lbl { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+footer { border-top: 1px solid var(--line); padding-top: 16px; }
+@media print { body { background: #fff; } .toc { display: none; } .tbl, pre { overflow: visible; } details.ex { display: block; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">API spec · Option B · OpenAPI 3.1.0 · ธันวาคม 2026</div>
+  <h1>Debit Card Application API (Option B)</h1>
+  <p class="lede">สมัครบัตรเดบิตใน 5 step: check risk level, accept market conduct, accept PDPA, check DOPA และ confirm ทุก step ใช้ endpoint เดียว <code>POST /debit-card-applications/{id}/actions</code> กับ body <code>{"action": ..., "data": {...}}</code> ตาม design Option B</p>
+  <div class="stamp">
+    <span>version 0.1.0</span><span>https://api.example.com/v1</span><span>Bearer JWT · role CUSTOMER</span><span>If-Match + Idempotency-Key บังคับ</span><span>ตรวจ schema และ example ทุกตัวแล้ว</span>
+  </div>
+  <nav class="toc" aria-label="สารบัญ">
+    <a href="#flow">Flow</a>
+    <a href="#rules">กติกาทุก action</a>
+    <a href="#endpoints">Endpoints</a>
+    <a href="#actions">Action payloads</a>
+    <a href="#model">Response model</a>
+    <a href="#errors">Errors</a>
+    <a href="#assumptions">ข้อสันนิษฐาน</a>
+  </nav>
+</header>
+
+<section id="flow">
+<div class="sec-head"><span class="step">01 · Flow</span><h2>Flow ของการสมัครบัตรเดบิต</h2></div>
+<p>ทุก step ส่งไปที่ endpoint เดียว <code>POST /debit-card-applications/{applicationId}/actions</code> โดย <code>action</code> เป็นตัวบอกว่าเป็น step ไหน ส่วน <code>data</code> มีแค่ field ของ step นั้น</p>
+<ol class="flow" aria-label="ลำดับ step"><li class=""><span class="n">STEP 1</span><span class="t">Check risk level</span><code>CHECK_RISK_LEVEL</code><span class="to">→ <code>RISK_CHECKED</code></span></li><li class=""><span class="n">STEP 2</span><span class="t">Accept market conduct</span><code>ACCEPT_MARKET_CONDUCT</code><span class="to">→ <code>MARKET_CONDUCT_ACCEPTED</code></span></li><li class=""><span class="n">STEP 3</span><span class="t">Accept PDPA</span><code>ACCEPT_PDPA_CONSENT</code><span class="to">→ <code>PDPA_CONSENT_ACCEPTED</code></span></li><li class=""><span class="n">STEP 4</span><span class="t">Check DOPA</span><code>VERIFY_DOPA</code><span class="to">→ <code>DOPA_VERIFIED</code></span></li><li class="last"><span class="n">STEP 5</span><span class="t">Confirm</span><code>CONFIRM</code><span class="to">→ <code>CONFIRMED</code></span></li></ol>
+<div class="tbl"><table>
+<thead><tr><th>#</th><th>Step</th><th><code>action</code></th><th>From status</th><th>To status</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Check risk level</td><td><code>CHECK_RISK_LEVEL</code></td><td><code>DRAFT</code></td><td><code>RISK_CHECKED</code>, or <code>REJECTED</code> when the risk level is <code>HIGH</code></td></tr>
+<tr><td>2</td><td>Accept market conduct</td><td><code>ACCEPT_MARKET_CONDUCT</code></td><td><code>RISK_CHECKED</code></td><td><code>MARKET_CONDUCT_ACCEPTED</code></td></tr>
+<tr><td>3</td><td>Accept PDPA consent</td><td><code>ACCEPT_PDPA_CONSENT</code></td><td><code>MARKET_CONDUCT_ACCEPTED</code></td><td><code>PDPA_CONSENT_ACCEPTED</code></td></tr>
+<tr><td>4</td><td>Check DOPA</td><td><code>VERIFY_DOPA</code></td><td><code>PDPA_CONSENT_ACCEPTED</code></td><td><code>DOPA_VERIFIED</code>; on a mismatch the status stays; after 3 mismatches <code>REJECTED</code></td></tr>
+<tr><td>5</td><td>Confirm</td><td><code>CONFIRM</code></td><td><code>DOPA_VERIFIED</code></td><td><code>CONFIRMED</code></td></tr>
+<tr><td>-</td><td>Cancel</td><td><code>CANCEL</code></td><td>any non-final status</td><td><code>CANCELLED</code></td></tr>
+</tbody></table></div>
+<p><code>CONFIRMED</code>, <code>REJECTED</code> and <code>CANCELLED</code> are final. Steps cannot be skipped or repeated: an action from the wrong status gets 409 with the current <code>allowedActions</code>.</p>
+</section>
+<section id="rules">
+<div class="sec-head"><span class="step">02 · กติกาทุก action</span><h2>กติกาที่ใช้กับทุก action</h2></div>
+<ul><li><b><code>If-Match</code> is required.</b> Send the <code>ETag</code> from the last response. Missing gives 428; a stale value gives 412 with the current <code>ETag</code>. Strong comparison only: <code>W/"…"</code> never matches.</li><li><b><code>Idempotency-Key</code> is required.</b> A retry with the same key and the same body replays the first response with <code>Idempotent-Replayed: true</code>. The same key with a different body gives 422. Keys are scoped to the caller and the application.</li><li><b><code>data</code> is strict.</b> Fields that don't belong to the action give 400 with a JSON Pointer such as <code>/data/citizenId</code>. A missing <code>data</code> counts as <code>{}</code>.</li><li><b>Errors</b> are RFC 9457 <code>application/problem+json</code> with a stable <code>type</code>.</li><li><b>Check order:</b> unknown action (400) → role (403) → <code>data</code> (400) → idempotency (replay or 422) → application visible to caller (404) → <code>If-Match</code> (412) → status (409) → external check (503) → state change.</li></ul>
+</section>
+<section id="endpoints">
+<div class="sec-head"><span class="step">03 · Endpoints</span><h2>Endpoints</h2></div>
+<div class="op" id="createDebitCardApplication">
+<div class="op-head"><span class="verb verb-post">POST</span><span class="path">/debit-card-applications</span></div>
+<p><b>Start a debit card application (status DRAFT)</b> · <code>createDebitCardApplication</code></p>
+<h4>Parameters</h4>
+<div class="tbl"><table>
+<thead><tr><th>Name</th><th>In</th><th>Schema</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>Idempotency-Key</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>Unique per intended operation (a new UUID per user tap, reused on retries of that tap). Same key + same body → replay; same key + different body → 422. Kept for 24 hours.</td></tr>
+</tbody></table></div>
+<h4>Request body</h4><p><code>application/json</code> · schema <a href="#create-body"><code>CreateApplicationRequest</code></a></p>
+<details class="ex"><summary>create</summary><pre><span class="lang">json</span><code>{
+  "accountNumber": "1234567890",
+  "cardProductCode": "DEBIT_STANDARD"
+}</code></pre></details>
+<h4>Responses</h4>
+<div class="tbl"><table>
+<thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
+<tbody>
+<tr><td><span class="code-st st-2">201</span></td><td>Application created.</td><td><code>application/json</code></td><td><code>Location</code>, <code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token.</td><td><code>unauthorized</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">403</span></td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td><td><code>forbidden-action</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">422</span></td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td><td><code>idempotency-key-reused</code></td><td></td></tr>
+</tbody></table></div>
+<details class="ex"><summary>201 · draft</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "DRAFT",
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {},
+  "allowedActions": [
+    {
+      "action": "CHECK_RISK_LEVEL",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    },
+    {
+      "action": "CANCEL",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    }
+  ],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:00:00Z"
+}</code></pre></details>
+</div>
+<div class="op" id="getDebitCardApplication">
+<div class="op-head"><span class="verb verb-get">GET</span><span class="path">/debit-card-applications/{applicationId}</span></div>
+<p><b>Read an application, its step results and allowed actions</b> · <code>getDebitCardApplication</code></p>
+<h4>Parameters</h4>
+<div class="tbl"><table>
+<thead><tr><th>Name</th><th>In</th><th>Schema</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>applicationId</code><span class="req">required</span></td><td>path</td><td>string (uuid)</td><td></td></tr>
+</tbody></table></div>
+<h4>Responses</h4>
+<div class="tbl"><table>
+<thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
+<tbody>
+<tr><td><span class="code-st st-2">200</span></td><td>Current state. Use the <code>ETag</code> as <code>If-Match</code> on the next action.</td><td><code>application/json</code></td><td><code>ETag</code></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token.</td><td><code>unauthorized</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">404</span></td><td>No such application, or it belongs to another customer.</td><td><code>not-found</code></td><td></td></tr>
+</tbody></table></div>
+<details class="ex"><summary>200 · dopaVerified</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "DOPA_VERIFIED",
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "LOW",
+      "checkedAt": "2026-12-16T09:00:05Z"
+    },
+    "marketConduct": {
+      "disclosureId": "MC-DEBIT-STANDARD",
+      "disclosureVersion": "2026.03",
+      "acceptedAt": "2026-12-16T09:01:00Z"
+    },
+    "pdpaConsent": {
+      "consentVersion": "2026.01",
+      "purposes": [
+        {
+          "purposeCode": "CARD_ISSUANCE",
+          "granted": true
+        },
+        {
+          "purposeCode": "MARKETING",
+          "granted": false
+        }
+      ],
+      "acceptedAt": "2026-12-16T09:02:00Z"
+    },
+    "dopa": {
+      "result": "MATCHED",
+      "citizenIdMasked": "x-xxxx-xxxxx-45-8",
+      "attemptsRemaining": 2,
+      "checkedAt": "2026-12-16T09:04:00Z"
+    }
+  },
+  "allowedActions": [
+    {
+      "action": "CONFIRM",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    },
+    {
+      "action": "CANCEL",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    }
+  ],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:04:00Z"
+}</code></pre></details>
+</div>
+<div class="op" id="performDebitCardApplicationAction">
+<div class="op-head"><span class="verb verb-post">POST</span><span class="path">/debit-card-applications/{applicationId}/actions</span></div>
+<p><b>Perform the next step (or cancel)</b> · <code>performDebitCardApplicationAction</code></p>
+<p>One endpoint for all steps. <code>action</code> chooses the step and <code>data</code> carries only that step's fields. Read <code>allowedActions</code> from the last response to know what can be sent next.</p>
+<h4>Parameters</h4>
+<div class="tbl"><table>
+<thead><tr><th>Name</th><th>In</th><th>Schema</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>applicationId</code><span class="req">required</span></td><td>path</td><td>string (uuid)</td><td></td></tr>
+<tr><td><code>If-Match</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^"[0-9]+"$|^\*$</code></td><td><code>ETag</code> from the last response, e.g. <code>"3"</code>. Missing → 428, stale → 412.</td></tr>
+<tr><td><code>Idempotency-Key</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>Unique per intended operation (a new UUID per user tap, reused on retries of that tap). Same key + same body → replay; same key + different body → 422. Kept for 24 hours.</td></tr>
+</tbody></table></div>
+<h4>Request body</h4><p><code>application/json</code> · schema <a href="#actions"><code>ActionRequest</code></a></p>
+<details class="ex"><summary>Step 1 - check risk level</summary><pre><span class="lang">json</span><code>{
+  "action": "CHECK_RISK_LEVEL",
+  "data": {}
+}</code></pre></details>
+<details class="ex"><summary>Step 2 - accept market conduct disclosure</summary><pre><span class="lang">json</span><code>{
+  "action": "ACCEPT_MARKET_CONDUCT",
+  "data": {
+    "disclosureId": "MC-DEBIT-STANDARD",
+    "disclosureVersion": "2026.03",
+    "accepted": true
+  }
+}</code></pre></details>
+<details class="ex"><summary>Step 3 - accept PDPA consent</summary><pre><span class="lang">json</span><code>{
+  "action": "ACCEPT_PDPA_CONSENT",
+  "data": {
+    "consentVersion": "2026.01",
+    "purposes": [
+      {
+        "purposeCode": "CARD_ISSUANCE",
+        "granted": true
+      },
+      {
+        "purposeCode": "MARKETING",
+        "granted": false
+      }
+    ]
+  }
+}</code></pre></details>
+<details class="ex"><summary>Step 4 - verify ID card with DOPA</summary><pre><span class="lang">json</span><code>{
+  "action": "VERIFY_DOPA",
+  "data": {
+    "citizenId": "1103700123458",
+    "laserCode": "JT1234567890",
+    "firstNameTh": "สมชาย",
+    "lastNameTh": "ใจดี",
+    "dateOfBirth": "1990-05-17"
+  }
+}</code></pre></details>
+<details class="ex"><summary>Step 5 - confirm</summary><pre><span class="lang">json</span><code>{
+  "action": "CONFIRM",
+  "data": {
+    "termsAccepted": true
+  }
+}</code></pre></details>
+<details class="ex"><summary>Cancel from any non-final status</summary><pre><span class="lang">json</span><code>{
+  "action": "CANCEL",
+  "data": {
+    "reason": "Changed my mind"
+  }
+}</code></pre></details>
+<h4>Responses</h4>
+<div class="tbl"><table>
+<thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
+<tbody>
+<tr><td><span class="code-st st-2">200</span></td><td>Action accepted, or replayed from an earlier call with the same <code>Idempotency-Key</code>. For <code>VERIFY_DOPA</code> a mismatch is also 200: check <code>steps.dopa.result</code>.</td><td><code>application/json</code></td><td><code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token.</td><td><code>unauthorized</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">403</span></td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td><td><code>forbidden-action</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">404</span></td><td>No such application, or it belongs to another customer.</td><td><code>not-found</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">409</span></td><td>The action is not allowed in the current status (e.g. skipping a step).</td><td><code>action-not-allowed</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">412</span></td><td><code>If-Match</code> does not match the current version. Re-read the application and retry.</td><td><code>precondition-failed</code></td><td><code>ETag</code></td></tr>
+<tr><td><span class="code-st st-4">422</span></td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td><td><code>idempotency-key-reused</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">428</span></td><td><code>If-Match</code> header is missing.</td><td><code>precondition-required</code></td><td></td></tr>
+<tr><td><span class="code-st st-5">503</span></td><td>The risk engine or DOPA did not answer. Nothing changed. Retry after <code>Retry-After</code> seconds with the same <code>Idempotency-Key</code> and <code>If-Match</code>.</td><td><code>dependency-unavailable</code></td><td><code>Retry-After</code></td></tr>
+</tbody></table></div>
+<details class="ex"><summary>200 · afterRiskCheck</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "RISK_CHECKED",
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "LOW",
+      "checkedAt": "2026-12-16T09:00:05Z"
+    }
+  },
+  "allowedActions": [
+    {
+      "action": "ACCEPT_MARKET_CONDUCT",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    },
+    {
+      "action": "CANCEL",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    }
+  ],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:00:05Z"
+}</code></pre></details>
+<details class="ex"><summary>200 · rejectedHighRisk</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "REJECTED",
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "HIGH",
+      "checkedAt": "2026-12-16T09:00:05Z"
+    }
+  },
+  "rejection": {
+    "reasonCode": "HIGH_RISK",
+    "rejectedAt": "2026-12-16T09:00:05Z"
+  },
+  "allowedActions": [],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:00:05Z"
+}</code></pre></details>
+<details class="ex"><summary>200 · dopaMismatch</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "PDPA_CONSENT_ACCEPTED",
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "LOW",
+      "checkedAt": "2026-12-16T09:00:05Z"
+    },
+    "marketConduct": {
+      "disclosureId": "MC-DEBIT-STANDARD",
+      "disclosureVersion": "2026.03",
+      "acceptedAt": "2026-12-16T09:01:00Z"
+    },
+    "pdpaConsent": {
+      "consentVersion": "2026.01",
+      "purposes": [
+        {
+          "purposeCode": "CARD_ISSUANCE",
+          "granted": true
+        },
+        {
+          "purposeCode": "MARKETING",
+          "granted": false
+        }
+      ],
+      "acceptedAt": "2026-12-16T09:02:00Z"
+    },
+    "dopa": {
+      "result": "NOT_MATCHED",
+      "citizenIdMasked": "x-xxxx-xxxxx-45-8",
+      "attemptsRemaining": 2,
+      "checkedAt": "2026-12-16T09:03:00Z"
+    }
+  },
+  "allowedActions": [
+    {
+      "action": "VERIFY_DOPA",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    },
+    {
+      "action": "CANCEL",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    }
+  ],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:03:00Z"
+}</code></pre></details>
+<details class="ex"><summary>200 · dopaVerified</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "DOPA_VERIFIED",
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "LOW",
+      "checkedAt": "2026-12-16T09:00:05Z"
+    },
+    "marketConduct": {
+      "disclosureId": "MC-DEBIT-STANDARD",
+      "disclosureVersion": "2026.03",
+      "acceptedAt": "2026-12-16T09:01:00Z"
+    },
+    "pdpaConsent": {
+      "consentVersion": "2026.01",
+      "purposes": [
+        {
+          "purposeCode": "CARD_ISSUANCE",
+          "granted": true
+        },
+        {
+          "purposeCode": "MARKETING",
+          "granted": false
+        }
+      ],
+      "acceptedAt": "2026-12-16T09:02:00Z"
+    },
+    "dopa": {
+      "result": "MATCHED",
+      "citizenIdMasked": "x-xxxx-xxxxx-45-8",
+      "attemptsRemaining": 2,
+      "checkedAt": "2026-12-16T09:04:00Z"
+    }
+  },
+  "allowedActions": [
+    {
+      "action": "CONFIRM",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    },
+    {
+      "action": "CANCEL",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    }
+  ],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:04:00Z"
+}</code></pre></details>
+<details class="ex"><summary>200 · confirmed</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "CONFIRMED",
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "LOW",
+      "checkedAt": "2026-12-16T09:00:05Z"
+    },
+    "marketConduct": {
+      "disclosureId": "MC-DEBIT-STANDARD",
+      "disclosureVersion": "2026.03",
+      "acceptedAt": "2026-12-16T09:01:00Z"
+    },
+    "pdpaConsent": {
+      "consentVersion": "2026.01",
+      "purposes": [
+        {
+          "purposeCode": "CARD_ISSUANCE",
+          "granted": true
+        },
+        {
+          "purposeCode": "MARKETING",
+          "granted": false
+        }
+      ],
+      "acceptedAt": "2026-12-16T09:02:00Z"
+    },
+    "dopa": {
+      "result": "MATCHED",
+      "citizenIdMasked": "x-xxxx-xxxxx-45-8",
+      "attemptsRemaining": 2,
+      "checkedAt": "2026-12-16T09:04:00Z"
+    },
+    "confirmation": {
+      "confirmedAt": "2026-12-16T09:05:00Z"
+    }
+  },
+  "allowedActions": [],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:05:00Z"
+}</code></pre></details>
+</div>
+</section>
+<section id="actions">
+<div class="sec-head"><span class="step">04 · Action payloads</span><h2>Action payloads (<code>ActionRequest</code>)</h2></div>
+<p><code>ActionRequest</code> เป็น <code>oneOf</code> ที่ใช้ <code>action</code> เป็น discriminator ทุก schema ตั้ง <code>additionalProperties: false</code> ไว้ field ที่ไม่ใช่ของ action นั้นจึงได้ 400</p>
+<h3 id="act-check_risk_level"><code>CHECK_RISK_LEVEL</code></h3>
+<p>No input; the risk engine uses the customer profile.</p>
+<p class="small muted">schema <code>CheckRiskLevelAction</code> · <code>data</code> optional (missing counts as {}) · max properties <code>0</code>, no extra fields</p>
+<p>ไม่มี field: ส่ง <code>{}</code> หรือไม่ส่ง <code>data</code> ก็ได้ field ใดๆ จะได้ 400</p>
+<h3 id="act-accept_market_conduct"><code>ACCEPT_MARKET_CONDUCT</code></h3>
+<p class="small muted">schema <code>AcceptMarketConductAction</code> · <code>data</code> required · no extra fields</p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>data.disclosureId</code><span class="req">required</span></td><td>string</td><td>max length <code>64</code></td><td>Market conduct disclosure (product facts and fees) that was shown to the customer.</td></tr>
+<tr><td><code>data.disclosureVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>data.accepted</code><span class="req">required</span></td><td><code>true</code> (const)</td><td></td><td></td></tr>
+</tbody></table></div>
+<h3 id="act-accept_pdpa_consent"><code>ACCEPT_PDPA_CONSENT</code></h3>
+<p class="small muted">schema <code>AcceptPdpaConsentAction</code> · <code>data</code> required · no extra fields</p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>data.consentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Must be the current consent version, otherwise 400.</td></tr>
+<tr><td><code>data.purposes</code><span class="req">required</span></td><td>array of ConsentPurpose</td><td>min items <code>1</code>, unique items</td><td>One entry per purpose shown. Required purposes (e.g. <code>CARD_ISSUANCE</code>) must be <code>granted: true</code>; optional ones (e.g. <code>MARKETING</code>) may be <code>false</code>.</td></tr>
+<tr><td><code>data.purposes[].purposeCode</code><span class="req">required</span></td><td>string: <code>CARD_ISSUANCE</code>, <code>MARKETING</code>, <code>THIRD_PARTY_SHARING</code></td><td></td><td></td></tr>
+<tr><td><code>data.purposes[].granted</code><span class="req">required</span></td><td>boolean</td><td></td><td></td></tr>
+</tbody></table></div>
+<h3 id="act-verify_dopa"><code>VERIFY_DOPA</code></h3>
+<p class="small muted">schema <code>VerifyDopaAction</code> · <code>data</code> required · no extra fields</p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>data.citizenId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9]{13}$</code></td><td>13-digit Thai citizen ID; the server also checks the check digit.</td></tr>
+<tr><td><code>data.laserCode</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z]{2}[0-9]{10}$</code></td><td>Laser code on the back of the ID card, without dashes (2 letters + 10 digits).</td></tr>
+<tr><td><code>data.firstNameTh</code><span class="req">required</span></td><td>string</td><td>min length <code>1</code>, max length <code>100</code></td><td></td></tr>
+<tr><td><code>data.lastNameTh</code><span class="req">required</span></td><td>string</td><td>min length <code>1</code>, max length <code>100</code></td><td></td></tr>
+<tr><td><code>data.dateOfBirth</code><span class="req">required</span></td><td>string (date)</td><td></td><td>Gregorian ISO date; the server converts it for DOPA.</td></tr>
+</tbody></table></div>
+<h3 id="act-confirm"><code>CONFIRM</code></h3>
+<p class="small muted">schema <code>ConfirmAction</code> · <code>data</code> required · no extra fields</p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>data.termsAccepted</code><span class="req">required</span></td><td><code>true</code> (const)</td><td></td><td>Acceptance of the card terms and conditions shown on the summary screen.</td></tr>
+</tbody></table></div>
+<h3 id="act-cancel"><code>CANCEL</code></h3>
+<p class="small muted">schema <code>CancelAction</code> · <code>data</code> optional (missing counts as {}) · no extra fields</p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>data.reason</code></td><td>string</td><td>max length <code>500</code></td><td></td></tr>
+</tbody></table></div>
+<h3 id="create-body"><code>CreateApplicationRequest</code></h3>
+<p>body ของ <code>POST /debit-card-applications</code></p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>accountNumber</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9]{10}$</code></td><td>Savings or current account the card will be linked to; must belong to the caller.</td></tr>
+<tr><td><code>cardProductCode</code><span class="req">required</span></td><td>string: <code>DEBIT_STANDARD</code>, <code>DEBIT_PLATINUM</code></td><td></td><td></td></tr>
+</tbody></table></div>
+</section>
+<section id="model">
+<div class="sec-head"><span class="step">05 · Response model</span><h2>Response model (<code>DebitCardApplication</code>)</h2></div>
+<p>ทุก response ที่สำเร็จคืน object นี้ พร้อม header <code>ETag</code> เพื่อใช้เป็น <code>If-Match</code> ครั้งถัดไป</p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>id</code><span class="req">required</span></td><td>string (uuid)</td><td></td><td></td></tr>
+<tr><td><code>status</code><span class="req">required</span></td><td>string: <code>DRAFT</code>, <code>RISK_CHECKED</code>, <code>MARKET_CONDUCT_ACCEPTED</code>, <code>PDPA_CONSENT_ACCEPTED</code>, <code>DOPA_VERIFIED</code>, <code>CONFIRMED</code>, <code>REJECTED</code>, <code>CANCELLED</code></td><td></td><td></td></tr>
+<tr><td><code>accountNumberMasked</code><span class="req">required</span></td><td>string</td><td></td><td>e.g. <code>******7890</code></td></tr>
+<tr><td><code>cardProductCode</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps</code><span class="req">required</span></td><td>StepResults</td><td></td><td>Results of completed steps; a step not done yet is absent.</td></tr>
+<tr><td><code>steps.riskCheck</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.riskLevel</code><span class="req">required</span></td><td>string: <code>LOW</code>, <code>MEDIUM</code>, <code>HIGH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.disclosureId</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.disclosureVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.consentVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.purposes</code><span class="req">required</span></td><td>array of ConsentPurpose</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.purposes[].purposeCode</code><span class="req">required</span></td><td>string: <code>CARD_ISSUANCE</code>, <code>MARKETING</code>, <code>THIRD_PARTY_SHARING</code></td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.purposes[].granted</code><span class="req">required</span></td><td>boolean</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.dopa</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.result</code><span class="req">required</span></td><td>string: <code>MATCHED</code>, <code>NOT_MATCHED</code></td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.citizenIdMasked</code></td><td>string</td><td></td><td>e.g. <code>x-xxxx-xxxxx-45-8</code></td></tr>
+<tr><td><code>steps.dopa.attemptsRemaining</code><span class="req">required</span></td><td>integer</td><td>min <code>0</code>, max <code>3</code></td><td></td></tr>
+<tr><td><code>steps.dopa.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation.confirmedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>rejection</code></td><td>Rejection</td><td></td><td></td></tr>
+<tr><td><code>rejection.reasonCode</code><span class="req">required</span></td><td>string: <code>HIGH_RISK</code>, <code>DOPA_ATTEMPTS_EXCEEDED</code></td><td></td><td></td></tr>
+<tr><td><code>rejection.rejectedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions</code><span class="req">required</span></td><td>array of AllowedAction</td><td></td><td>Actions the caller can send now, computed from the status and the caller's role.</td></tr>
+<tr><td><code>allowedActions[].action</code><span class="req">required</span></td><td>string: <code>CHECK_RISK_LEVEL</code>, <code>ACCEPT_MARKET_CONDUCT</code>, <code>ACCEPT_PDPA_CONSENT</code>, <code>VERIFY_DOPA</code>, <code>CONFIRM</code>, <code>CANCEL</code></td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td><code>"POST"</code> (const)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td></td></tr>
+<tr><td><code>createdAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>updatedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+</tbody></table></div>
+<h3><code>steps</code></h3>
+<p>ผลของ step ที่ทำแล้ว step ที่ยังไม่ทำจะไม่มีใน object</p>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>steps.riskCheck</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.riskLevel</code><span class="req">required</span></td><td>string: <code>LOW</code>, <code>MEDIUM</code>, <code>HIGH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.disclosureId</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.disclosureVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.consentVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.purposes</code><span class="req">required</span></td><td>array of ConsentPurpose</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.purposes[].purposeCode</code><span class="req">required</span></td><td>string: <code>CARD_ISSUANCE</code>, <code>MARKETING</code>, <code>THIRD_PARTY_SHARING</code></td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.purposes[].granted</code><span class="req">required</span></td><td>boolean</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.dopa</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.result</code><span class="req">required</span></td><td>string: <code>MATCHED</code>, <code>NOT_MATCHED</code></td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.citizenIdMasked</code></td><td>string</td><td></td><td>e.g. <code>x-xxxx-xxxxx-45-8</code></td></tr>
+<tr><td><code>steps.dopa.attemptsRemaining</code><span class="req">required</span></td><td>integer</td><td>min <code>0</code>, max <code>3</code></td><td></td></tr>
+<tr><td><code>steps.dopa.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation</code></td><td>object</td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation.confirmedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+</tbody></table></div>
+<h3><code>rejection</code> และ <code>allowedActions</code></h3>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>rejection.reasonCode</code><span class="req">required</span></td><td>string: <code>HIGH_RISK</code>, <code>DOPA_ATTEMPTS_EXCEEDED</code></td><td></td><td></td></tr>
+<tr><td><code>rejection.rejectedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].action</code><span class="req">required</span></td><td>string: <code>CHECK_RISK_LEVEL</code>, <code>ACCEPT_MARKET_CONDUCT</code>, <code>ACCEPT_PDPA_CONSENT</code>, <code>VERIFY_DOPA</code>, <code>CONFIRM</code>, <code>CANCEL</code></td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td><code>"POST"</code> (const)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td></td></tr>
+</tbody></table></div>
+</section>
+<section id="errors">
+<div class="sec-head"><span class="step">06 · Errors</span><h2>Errors (RFC 9457 <code>application/problem+json</code>)</h2></div>
+<p>client ควรตัดสินใจจาก <code>type</code> ไม่ใช่ <code>detail</code></p>
+<div class="tbl"><table>
+<thead><tr><th>Status</th><th>type</th><th>title</th><th>เมื่อไร</th></tr></thead>
+<tbody>
+<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/invalid-payload</code></td><td>Invalid action data</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/unknown-action</code></td><td>Unknown action</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td><code>https://api.example.com/problems/unauthorized</code></td><td>Unauthorized</td><td>Missing or invalid access token.</td></tr>
+<tr><td><span class="code-st st-4">403</span></td><td><code>https://api.example.com/problems/forbidden-action</code></td><td>Action not permitted for your role</td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td></tr>
+<tr><td><span class="code-st st-4">404</span></td><td><code>https://api.example.com/problems/not-found</code></td><td>Application not found</td><td>No such application, or it belongs to another customer.</td></tr>
+<tr><td><span class="code-st st-4">409</span></td><td><code>https://api.example.com/problems/action-not-allowed</code></td><td>Action not allowed in current status</td><td>The action is not allowed in the current status (e.g. skipping a step).</td></tr>
+<tr><td><span class="code-st st-4">412</span></td><td><code>https://api.example.com/problems/precondition-failed</code></td><td>Application was changed</td><td><code>If-Match</code> does not match the current version. Re-read the application and retry.</td></tr>
+<tr><td><span class="code-st st-4">422</span></td><td><code>https://api.example.com/problems/idempotency-key-reused</code></td><td>Idempotency-Key reused with a different request</td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td></tr>
+<tr><td><span class="code-st st-4">428</span></td><td><code>https://api.example.com/problems/precondition-required</code></td><td>If-Match required</td><td><code>If-Match</code> header is missing.</td></tr>
+<tr><td><span class="code-st st-5">503</span></td><td><code>https://api.example.com/problems/dependency-unavailable</code></td><td>Verification service unavailable</td><td>The risk engine or DOPA did not answer. Nothing changed. Retry after <code>Retry-After</code> seconds with the same <code>Idempotency-Key</code> and <code>If-Match</code>.</td></tr>
+</tbody></table></div>
+<h3>Field ของ problem</h3>
+<div class="tbl"><table>
+<thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>type</code><span class="req">required</span></td><td>string (uri)</td><td></td><td>Stable identifier; clients switch on this, not on <code>detail</code>.</td></tr>
+<tr><td><code>title</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>status</code><span class="req">required</span></td><td>integer</td><td></td><td></td></tr>
+<tr><td><code>detail</code></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>instance</code></td><td>string (uri-reference)</td><td></td><td></td></tr>
+<tr><td><code>errors</code></td><td>array of object</td><td></td><td>Field errors for <code>invalid-payload</code>.</td></tr>
+<tr><td><code>errors[].pointer</code><span class="req">required</span></td><td>string</td><td></td><td>JSON Pointer into the request body, e.g. <code>/data/citizenId</code>.</td></tr>
+<tr><td><code>errors[].detail</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>currentStatus</code></td><td>string: <code>DRAFT</code>, <code>RISK_CHECKED</code>, <code>MARKET_CONDUCT_ACCEPTED</code>, <code>PDPA_CONSENT_ACCEPTED</code>, <code>DOPA_VERIFIED</code>, <code>CONFIRMED</code>, <code>REJECTED</code>, <code>CANCELLED</code></td><td></td><td></td></tr>
+<tr><td><code>allowedActions</code></td><td>array of ActionName</td><td></td><td>For <code>action-not-allowed</code>.</td></tr>
+</tbody></table></div>
+<h3>ตัวอย่าง</h3>
+<details class="ex"><summary>BadRequest · invalidPayload</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/invalid-payload",
+  "title": "Invalid action data",
+  "status": 400,
+  "detail": "The data for VERIFY_DOPA is invalid.",
+  "errors": [
+    {
+      "pointer": "/data/citizenId",
+      "detail": "must match \"^[0-9]{13}$\""
+    }
+  ]
+}</code></pre></details>
+<details class="ex"><summary>BadRequest · unknownField</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/invalid-payload",
+  "title": "Invalid action data",
+  "status": 400,
+  "detail": "The data for ACCEPT_MARKET_CONDUCT is invalid.",
+  "errors": [
+    {
+      "pointer": "/data/citizenId",
+      "detail": "Unrecognized field \"citizenId\""
+    }
+  ]
+}</code></pre></details>
+<details class="ex"><summary>BadRequest · unknownAction</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/unknown-action",
+  "title": "Unknown action",
+  "status": 400,
+  "detail": "Action \"APPROVE\" does not exist."
+}</code></pre></details>
+<details class="ex"><summary>ActionNotAllowed · example</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/action-not-allowed",
+  "title": "Action not allowed in current status",
+  "status": 409,
+  "detail": "VERIFY_DOPA is not allowed when status is RISK_CHECKED.",
+  "currentStatus": "RISK_CHECKED",
+  "allowedActions": [
+    "ACCEPT_MARKET_CONDUCT",
+    "CANCEL"
+  ]
+}</code></pre></details>
+<details class="ex"><summary>PreconditionFailed · example</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/precondition-failed",
+  "title": "Application was changed",
+  "status": 412,
+  "detail": "If-Match \"2\" does not match current version \"3\"."
+}</code></pre></details>
+</section>
+<section id="assumptions">
+<div class="sec-head"><span class="step">07 · ข้อสันนิษฐาน</span><h2>ข้อสันนิษฐานที่ต้องคอนเฟิร์มกับธุรกิจ</h2></div>
+<ul><li><b>"papa"</b> in the requirement is read as <b>PDPA consent</b> (Personal Data Protection Act).</li><li><b>"Check DOPA"</b> is the online ID card check with the Department of Provincial Administration (citizen ID, laser code, Thai name, date of birth).</li><li><b>Risk level</b> is computed by the bank's risk engine from the customer profile; the client sends no answers. <code>HIGH</code> ends the application as <code>REJECTED</code>. If high-risk customers should go to a branch instead, add a <code>REFERRED</code> status.</li><li><b>DOPA mismatch</b> is a business result, not an error: the call returns 200, the status stays and <code>attemptsRemaining</code> drops. After 3 mismatches the application becomes <code>REJECTED</code>.</li><li><b>Risk and DOPA are called synchronously</b> inside the action. If the external system is down the API returns 503 with <code>Retry-After</code> and changes nothing; the client retries with the <b>same</b> <code>Idempotency-Key</code> and <code>If-Match</code>.</li><li>Only the customer who created the application (role <code>CUSTOMER</code>) can see or act on it; other customers get 404.</li></ul>
+</section>
+
+<footer class="small muted">สร้างจาก <code>specs/debit-card-application.openapi.yaml</code> (source of truth ถ้าไม่ตรงกันให้เชื่อไฟล์ YAML) · design อ้างอิง <code>reports/Option B action ใน body บน Spring Boot.md</code></footer>
+
+</div>
+</body>
+</html>

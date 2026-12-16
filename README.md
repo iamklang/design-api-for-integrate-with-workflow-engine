@@ -23,7 +23,7 @@ Idempotency-Key: 0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b77
 | `skills/springboot-workflow-action-api/` | Claude skill that builds an Option B API in a Spring Boot project from a workflow spec, with `scripts/check_invariants.py` |
 | `skills/springboot-workflow-action-api.skill` | The packaged skill |
 | `skills/springboot-workflow-action-api-workspace/` | Skill evaluation: 2 cases, with and without the skill, graded by `grade.py` |
-| `specs/debit-card-application.openapi.yaml` | OpenAPI 3.1 spec of a debit card application (risk check → market conduct → PDPA → DOPA → confirm) designed with Option B |
+| `specs/debit-card-application.openapi.yaml` (+ `.html`) | OpenAPI 3.1 spec of a debit card application (risk check → market conduct → PDPA → DOPA → confirm) designed with Option B |
 
 Reports are written in Thai with English technical terms. Each claim is tagged **[Official]**, **[Measured]** or **[Inference]**.
 
