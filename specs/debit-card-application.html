@@ -157,7 +157,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
   <h1>Debit Card Application API (Option B)</h1>
   <p class="lede">สมัครบัตรเดบิตใน 5 step: check risk level, accept market conduct, accept PDPA, check DOPA และ confirm ทุก step ใช้ endpoint เดียว <code>POST /debit-card-applications/{id}/actions</code> กับ body <code>{"action": ..., "data": {...}}</code> ตาม design Option B</p>
   <div class="stamp">
-    <span>version 0.1.0</span><span>https://api.example.com/v1</span><span>Bearer JWT · role CUSTOMER</span><span>If-Match + Idempotency-Key บังคับ</span><span>ตรวจ schema และ example ทุกตัวแล้ว</span>
+    <span>version 0.2.0</span><span>https://api.example.com/v1</span><span>Bearer JWT · role CUSTOMER</span><span>If-Match + Idempotency-Key บังคับ</span><span>ตรวจกับ RFC 9110 · 9457 · 6585 · 6750 · Idempotency-Key draft-09 แล้ว</span>
   </div>
   <nav class="toc" aria-label="สารบัญ">
     <a href="#flow">Flow</a>
@@ -188,7 +188,19 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 </section>
 <section id="rules">
 <div class="sec-head"><span class="step">02 · กติกาทุก action</span><h2>กติกาที่ใช้กับทุก action</h2></div>
-<ul><li><b><code>If-Match</code> is required.</b> Send the <code>ETag</code> from the last response. Missing gives 428; a stale value gives 412 with the current <code>ETag</code>. Strong comparison only: <code>W/"…"</code> never matches.</li><li><b><code>Idempotency-Key</code> is required.</b> A retry with the same key and the same body replays the first response with <code>Idempotent-Replayed: true</code>. The same key with a different body gives 422. Keys are scoped to the caller and the application.</li><li><b><code>data</code> is strict.</b> Fields that don't belong to the action give 400 with a JSON Pointer such as <code>/data/citizenId</code>. A missing <code>data</code> counts as <code>{}</code>.</li><li><b>Errors</b> are RFC 9457 <code>application/problem+json</code> with a stable <code>type</code>.</li><li><b>Check order:</b> unknown action (400) → role (403) → <code>data</code> (400) → idempotency (replay or 422) → application visible to caller (404) → <code>If-Match</code> (412) → status (409) → external check (503) → state change.</li></ul>
+<ul><li><b><code>If-Match</code> is required</b> (RFC 9110 §13.1.1, RFC 6585 §3). Send the <code>ETag</code> from the last response. Missing gives 428; a value that does not match gives 412 with the current <code>ETag</code>. Comparison is strong, as RFC 9110 requires for If-Match, so a weak tag <code>W/"…"</code> never matches and also gives 412.</li><li><b><code>Idempotency-Key</code> is required</b> (draft-ietf-httpapi-idempotency-key-header-09). The value is a Structured Field String, so it is sent in double quotes: <code>Idempotency-Key: "8e03978e-…"</code>.<ul><li>Missing or malformed key: 400 (<code>idempotency-key-missing</code> / <code>invalid-idempotency-key</code>).</li><li>Same key, same body: the first response is replayed (draft §2.6).</li><li>Same key, different body: 422 (draft §2.7).</li><li>Same key while the first request is still running: 409 <code>idempotency-request-in-progress</code> (draft §2.6).</li><li><b>Fingerprint</b> (draft §2.4): SHA-256 of the whole request body (<code>action</code> and <code>data</code>) with object keys sorted, so key order does not matter.</li><li><b>Scope and expiry</b> (draft §2.3): a key is scoped to the caller and the application and is kept for 24 hours; after that the same key is treated as new.</li></ul></li><li><b><code>data</code> is strict.</b> Fields that don't belong to the action give 400 with a JSON Pointer (RFC 6901) such as <code>/data/citizenId</code>. A missing <code>data</code> counts as <code>{}</code>.</li><li><b>Errors</b> are RFC 9457 <code>application/problem+json</code> with a stable <code>type</code>; the <code>status</code> member always equals the HTTP status code (RFC 9457 §3.1.2).</li><li><b>Check order:</b> authentication (401) → unknown action (400) → role (403) → <code>data</code> (400) → idempotency (replay, 409 or 422) → application visible to caller (404) → <code>If-Match</code> (412) → status (409) → external check (503) → state change. Preconditions are evaluated only when the request would otherwise succeed, as RFC 9110 §13.2.1 requires.</li></ul>
+<h3>Standards ที่ spec นี้อ้างอิง</h3>
+<div class="tbl"><table>
+<thead><tr><th>Topic</th><th>Reference</th></tr></thead>
+<tbody>
+<tr><td>Description format</td><td>OpenAPI 3.1 (document declares 3.1.0; reviewed against the 3.1.1 text, which tools must treat the same), JSON Schema 2020-12</td></tr>
+<tr><td>HTTP semantics, ETag, If-Match, 412, Retry-After, 401 + WWW-Authenticate</td><td>RFC 9110</td></tr>
+<tr><td>428 Precondition Required</td><td>RFC 6585 §3</td></tr>
+<tr><td>Bearer token and its challenge</td><td>RFC 6750</td></tr>
+<tr><td>Error body</td><td>RFC 9457 (problem details), RFC 6901 (JSON Pointer)</td></tr>
+<tr><td><code>Idempotency-Key</code></td><td>draft-ietf-httpapi-idempotency-key-header-09 (Internet-Draft, not yet an RFC), RFC 9651 (Structured Fields)</td></tr>
+</tbody></table></div>
+<p><code>Idempotent-Replayed</code> is <b>not</b> defined by any standard; it is a common vendor convention (e.g. Stripe) kept here as an optional hint for clients.</p><p class="small muted">ลิงก์: <a href="https://spec.openapis.org/oas/v3.1.1.html">OpenAPI 3.1.1</a> · <a href="https://www.rfc-editor.org/rfc/rfc9110.html">RFC 9110</a> · <a href="https://www.rfc-editor.org/rfc/rfc6585.html#section-3">RFC 6585 §3</a> · <a href="https://www.rfc-editor.org/rfc/rfc6750.html#section-3">RFC 6750 §3</a> · <a href="https://www.rfc-editor.org/rfc/rfc9457.html">RFC 9457</a> · <a href="https://www.rfc-editor.org/rfc/rfc6901.html">RFC 6901</a> · <a href="https://www.rfc-editor.org/rfc/rfc9651.html">RFC 9651</a> · <a href="https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/">Idempotency-Key draft-09</a></p>
 </section>
 <section id="endpoints">
 <div class="sec-head"><span class="step">03 · Endpoints</span><h2>Endpoints</h2></div>
@@ -199,7 +211,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Name</th><th>In</th><th>Schema</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>Idempotency-Key</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>Unique per intended operation (a new UUID per user tap, reused on retries of that tap). Same key + same body → replay; same key + different body → 422. Kept for 24 hours.</td></tr>
+<tr><td><code>Idempotency-Key</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^"[A-Za-z0-9_\-:.]{8,128}"$</code></td><td>Structured Field String (RFC 9651), so the value is in double quotes. Inside the quotes: 8–128 characters from <code>A-Z a-z 0-9 _ - : .</code>; a UUID is recommended. Use a new key per intended operation (per user tap) and the same key for retries of it. Missing → 400, same key + different body → 422, same key while still processing → 409. Kept 24 hours.</td></tr>
 </tbody></table></div>
 <h4>Request body</h4><p><code>application/json</code> · schema <a href="#create-body"><code>CreateApplicationRequest</code></a></p>
 <details class="ex"><summary>create</summary><pre><span class="lang">json</span><code>{
@@ -211,9 +223,10 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
 <tbody>
 <tr><td><span class="code-st st-2">201</span></td><td>Application created.</td><td><code>application/json</code></td><td><code>Location</code>, <code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
-<tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code></td><td></td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token.</td><td><code>unauthorized</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code><br><code>idempotency-key-missing</code><br><code>invalid-idempotency-key</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td><td><code>unauthorized</code></td><td><code>WWW-Authenticate</code></td></tr>
 <tr><td><span class="code-st st-4">403</span></td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td><td><code>forbidden-action</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">409</span></td><td>A request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6).</td><td><code>idempotency-request-in-progress</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">422</span></td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td><td><code>idempotency-key-reused</code></td><td></td></tr>
 </tbody></table></div>
 <details class="ex"><summary>201 · draft</summary><pre><span class="lang">json</span><code>{
@@ -252,7 +265,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
 <tbody>
 <tr><td><span class="code-st st-2">200</span></td><td>Current state. Use the <code>ETag</code> as <code>If-Match</code> on the next action.</td><td><code>application/json</code></td><td><code>ETag</code></td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token.</td><td><code>unauthorized</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td><td><code>unauthorized</code></td><td><code>WWW-Authenticate</code></td></tr>
 <tr><td><span class="code-st st-4">404</span></td><td>No such application, or it belongs to another customer.</td><td><code>not-found</code></td><td></td></tr>
 </tbody></table></div>
 <details class="ex"><summary>200 · dopaVerified</summary><pre><span class="lang">json</span><code>{
@@ -316,8 +329,8 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <thead><tr><th>Name</th><th>In</th><th>Schema</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>applicationId</code><span class="req">required</span></td><td>path</td><td>string (uuid)</td><td></td></tr>
-<tr><td><code>If-Match</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^"[0-9]+"$|^\*$</code></td><td><code>ETag</code> from the last response, e.g. <code>"3"</code>. Missing → 428, stale → 412.</td></tr>
-<tr><td><code>Idempotency-Key</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>Unique per intended operation (a new UUID per user tap, reused on retries of that tap). Same key + same body → replay; same key + different body → 422. Kept for 24 hours.</td></tr>
+<tr><td><code>If-Match</code><span class="req">required</span></td><td>header</td><td>string<br>min length <code>1</code></td><td>RFC 9110 <code>If-Match = "*" / #entity-tag</code>. Normally the single <code>ETag</code> from the last response, e.g. <code>"3"</code>. Missing → 428. No listed tag matches the current version (strong comparison, so <code>W/"3"</code> never matches) → 412. <code>*</code> matches any existing application.</td></tr>
+<tr><td><code>Idempotency-Key</code><span class="req">required</span></td><td>header</td><td>string<br>pattern <code>^"[A-Za-z0-9_\-:.]{8,128}"$</code></td><td>Structured Field String (RFC 9651), so the value is in double quotes. Inside the quotes: 8–128 characters from <code>A-Z a-z 0-9 _ - : .</code>; a UUID is recommended. Use a new key per intended operation (per user tap) and the same key for retries of it. Missing → 400, same key + different body → 422, same key while still processing → 409. Kept 24 hours.</td></tr>
 </tbody></table></div>
 <h4>Request body</h4><p><code>application/json</code> · schema <a href="#actions"><code>ActionRequest</code></a></p>
 <details class="ex"><summary>Step 1 - check risk level</summary><pre><span class="lang">json</span><code>{
@@ -375,11 +388,11 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
 <tbody>
 <tr><td><span class="code-st st-2">200</span></td><td>Action accepted, or replayed from an earlier call with the same <code>Idempotency-Key</code>. For <code>VERIFY_DOPA</code> a mismatch is also 200: check <code>steps.dopa.result</code>.</td><td><code>application/json</code></td><td><code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
-<tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code></td><td></td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token.</td><td><code>unauthorized</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code><br><code>idempotency-key-missing</code><br><code>invalid-idempotency-key</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td><td><code>unauthorized</code></td><td><code>WWW-Authenticate</code></td></tr>
 <tr><td><span class="code-st st-4">403</span></td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td><td><code>forbidden-action</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">404</span></td><td>No such application, or it belongs to another customer.</td><td><code>not-found</code></td><td></td></tr>
-<tr><td><span class="code-st st-4">409</span></td><td>The action is not allowed in the current status (e.g. skipping a step).</td><td><code>action-not-allowed</code></td><td></td></tr>
+<tr><td><span class="code-st st-4">409</span></td><td><code>action-not-allowed</code>: the action is not allowed in the current status (e.g. skipping a step). <code>idempotency-request-in-progress</code>: a request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6); retry later with the same key.</td><td><code>action-not-allowed</code><br><code>idempotency-request-in-progress</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">412</span></td><td><code>If-Match</code> does not match the current version. Re-read the application and retry.</td><td><code>precondition-failed</code></td><td><code>ETag</code></td></tr>
 <tr><td><span class="code-st st-4">422</span></td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td><td><code>idempotency-key-reused</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">428</span></td><td><code>If-Match</code> header is missing.</td><td><code>precondition-required</code></td><td></td></tr>
@@ -673,7 +686,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td><code>rejection.rejectedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
 <tr><td><code>allowedActions</code><span class="req">required</span></td><td>array of AllowedAction</td><td></td><td>Actions the caller can send now, computed from the status and the caller's role.</td></tr>
 <tr><td><code>allowedActions[].action</code><span class="req">required</span></td><td>string: <code>CHECK_RISK_LEVEL</code>, <code>ACCEPT_MARKET_CONDUCT</code>, <code>ACCEPT_PDPA_CONSENT</code>, <code>VERIFY_DOPA</code>, <code>CONFIRM</code>, <code>CANCEL</code></td><td></td><td></td></tr>
-<tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td><code>"POST"</code> (const)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td>string: <code>POST</code></td><td></td><td></td></tr>
 <tr><td><code>allowedActions[].href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td></td></tr>
 <tr><td><code>createdAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
 <tr><td><code>updatedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
@@ -711,7 +724,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td><code>rejection.reasonCode</code><span class="req">required</span></td><td>string: <code>HIGH_RISK</code>, <code>DOPA_ATTEMPTS_EXCEEDED</code></td><td></td><td></td></tr>
 <tr><td><code>rejection.rejectedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
 <tr><td><code>allowedActions[].action</code><span class="req">required</span></td><td>string: <code>CHECK_RISK_LEVEL</code>, <code>ACCEPT_MARKET_CONDUCT</code>, <code>ACCEPT_PDPA_CONSENT</code>, <code>VERIFY_DOPA</code>, <code>CONFIRM</code>, <code>CANCEL</code></td><td></td><td></td></tr>
-<tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td><code>"POST"</code> (const)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td>string: <code>POST</code></td><td></td><td></td></tr>
 <tr><td><code>allowedActions[].href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td></td></tr>
 </tbody></table></div>
 </section>
@@ -721,12 +734,16 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Status</th><th>type</th><th>title</th><th>เมื่อไร</th></tr></thead>
 <tbody>
-<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/invalid-payload</code></td><td>Invalid action data</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td></tr>
-<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/unknown-action</code></td><td>Unknown action</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, or <code>invalid-idempotency-key</code>.</td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td><code>https://api.example.com/problems/unauthorized</code></td><td>Unauthorized</td><td>Missing or invalid access token.</td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/invalid-payload</code></td><td>Invalid action data</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/unknown-action</code></td><td>Unknown action</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/idempotency-key-missing</code></td><td>Idempotency-Key required</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td></tr>
+<tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/invalid-idempotency-key</code></td><td>Invalid Idempotency-Key</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td><code>https://api.example.com/problems/unauthorized</code></td><td>Unauthorized</td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td></tr>
 <tr><td><span class="code-st st-4">403</span></td><td><code>https://api.example.com/problems/forbidden-action</code></td><td>Action not permitted for your role</td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td></tr>
 <tr><td><span class="code-st st-4">404</span></td><td><code>https://api.example.com/problems/not-found</code></td><td>Application not found</td><td>No such application, or it belongs to another customer.</td></tr>
-<tr><td><span class="code-st st-4">409</span></td><td><code>https://api.example.com/problems/action-not-allowed</code></td><td>Action not allowed in current status</td><td>The action is not allowed in the current status (e.g. skipping a step).</td></tr>
+<tr><td><span class="code-st st-4">409</span></td><td><code>https://api.example.com/problems/action-not-allowed</code></td><td>Action not allowed in current status</td><td><code>action-not-allowed</code>: the action is not allowed in the current status (e.g. skipping a step). <code>idempotency-request-in-progress</code>: a request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6); retry later with the same key.</td></tr>
+<tr><td><span class="code-st st-4">409</span></td><td><code>https://api.example.com/problems/idempotency-request-in-progress</code></td><td>A request with this Idempotency-Key is still being processed</td><td><code>action-not-allowed</code>: the action is not allowed in the current status (e.g. skipping a step). <code>idempotency-request-in-progress</code>: a request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6); retry later with the same key.</td></tr>
+<tr><td><span class="code-st st-4">409</span></td><td><code>https://api.example.com/problems/idempotency-request-in-progress</code></td><td>A request with this Idempotency-Key is still being processed</td><td>A request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6).</td></tr>
 <tr><td><span class="code-st st-4">412</span></td><td><code>https://api.example.com/problems/precondition-failed</code></td><td>Application was changed</td><td><code>If-Match</code> does not match the current version. Re-read the application and retry.</td></tr>
 <tr><td><span class="code-st st-4">422</span></td><td><code>https://api.example.com/problems/idempotency-key-reused</code></td><td>Idempotency-Key reused with a different request</td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td></tr>
 <tr><td><span class="code-st st-4">428</span></td><td><code>https://api.example.com/problems/precondition-required</code></td><td>If-Match required</td><td><code>If-Match</code> header is missing.</td></tr>
@@ -736,9 +753,9 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>type</code><span class="req">required</span></td><td>string (uri)</td><td></td><td>Stable identifier; clients switch on this, not on <code>detail</code>.</td></tr>
+<tr><td><code>type</code><span class="req">required</span></td><td>string (uri)</td><td></td><td>Stable identifier; clients switch on this, not on <code>detail</code> (RFC 9457 §3.1.1). In production each type URI should resolve to a page that explains the problem (§4); <code>api.example.com</code> is a placeholder.</td></tr>
 <tr><td><code>title</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>status</code><span class="req">required</span></td><td>integer</td><td></td><td></td></tr>
+<tr><td><code>status</code><span class="req">required</span></td><td>integer</td><td>min <code>400</code>, max <code>599</code></td><td>Same value as the HTTP status code (RFC 9457 §3.1.2).</td></tr>
 <tr><td><code>detail</code></td><td>string</td><td></td><td></td></tr>
 <tr><td><code>instance</code></td><td>string (uri-reference)</td><td></td><td></td></tr>
 <tr><td><code>errors</code></td><td>array of object</td><td></td><td>Field errors for <code>invalid-payload</code>.</td></tr>
@@ -778,7 +795,18 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
   "status": 400,
   "detail": "Action \"APPROVE\" does not exist."
 }</code></pre></details>
-<details class="ex"><summary>ActionNotAllowed · example</summary><pre><span class="lang">application/problem+json</span><code>{
+<details class="ex"><summary>BadRequest · idempotencyKeyMissing</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/idempotency-key-missing",
+  "title": "Idempotency-Key required",
+  "status": 400,
+  "detail": "Send an Idempotency-Key header, e.g. Idempotency-Key: \"&lt;uuid&gt;\". See the type URI for details."
+}</code></pre></details>
+<details class="ex"><summary>BadRequest · invalidIdempotencyKey</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/invalid-idempotency-key",
+  "title": "Invalid Idempotency-Key",
+  "status": 400
+}</code></pre></details>
+<details class="ex"><summary>ActionNotAllowed · actionNotAllowed</summary><pre><span class="lang">application/problem+json</span><code>{
   "type": "https://api.example.com/problems/action-not-allowed",
   "title": "Action not allowed in current status",
   "status": 409,
@@ -789,16 +817,24 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
     "CANCEL"
   ]
 }</code></pre></details>
+<details class="ex"><summary>ActionNotAllowed · requestInProgress</summary><pre><span class="lang">application/problem+json</span><code>{
+  "type": "https://api.example.com/problems/idempotency-request-in-progress",
+  "title": "A request with this Idempotency-Key is still being processed",
+  "status": 409
+}</code></pre></details>
 <details class="ex"><summary>PreconditionFailed · example</summary><pre><span class="lang">application/problem+json</span><code>{
   "type": "https://api.example.com/problems/precondition-failed",
   "title": "Application was changed",
   "status": 412,
-  "detail": "If-Match \"2\" does not match current version \"3\"."
+  "detail": "If-Match \"2\" does not match current version \"3\". Read the application and retry with the new ETag."
 }</code></pre></details>
 </section>
 <section id="assumptions">
 <div class="sec-head"><span class="step">07 · ข้อสันนิษฐาน</span><h2>ข้อสันนิษฐานที่ต้องคอนเฟิร์มกับธุรกิจ</h2></div>
 <ul><li><b>"papa"</b> in the requirement is read as <b>PDPA consent</b> (Personal Data Protection Act).</li><li><b>"Check DOPA"</b> is the online ID card check with the Department of Provincial Administration (citizen ID, laser code, Thai name, date of birth).</li><li><b>Risk level</b> is computed by the bank's risk engine from the customer profile; the client sends no answers. <code>HIGH</code> ends the application as <code>REJECTED</code>. If high-risk customers should go to a branch instead, add a <code>REFERRED</code> status.</li><li><b>DOPA mismatch</b> is a business result, not an error: the call returns 200, the status stays and <code>attemptsRemaining</code> drops. After 3 mismatches the application becomes <code>REJECTED</code>.</li><li><b>Risk and DOPA are called synchronously</b> inside the action. If the external system is down the API returns 503 with <code>Retry-After</code> and changes nothing; the client retries with the <b>same</b> <code>Idempotency-Key</code> and <code>If-Match</code>.</li><li>Only the customer who created the application (role <code>CUSTOMER</code>) can see or act on it; other customers get 404.</li></ul>
+<div class="callout"><span class="lbl">ยังไม่ได้ยืนยันกับตัวบทกฎหมาย</span></div>
+<p>The official Thai texts could not be retrieved while writing this spec (Royal Gazette, AMLO and DOPA sites refused automated access). Confirm these with compliance before go-live:</p>
+<ul><li><b>PDPA (พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562):</b> processing needed to issue the card may rest on the contract basis rather than on consent. If so, step 3 should record acknowledgement of the privacy notice plus optional consents only, and <code>CARD_ISSUANCE</code> should not be a consent purpose.</li><li><b>AML/CDD (กฎกระทรวงการตรวจสอบเพื่อทราบข้อเท็จจริงเกี่ยวกับลูกค้า พ.ศ. 2563):</b> whether a <code>HIGH</code> risk customer must be refused, or instead go through enhanced due diligence (a <code>REFERRED</code> status).</li><li><b>BoT market conduct</b> (ประกาศการบริหารจัดการด้านการให้บริการแก่ลูกค้าอย่างเป็นธรรม): which document must be shown and what evidence of acceptance must be kept.</li><li><b>DOPA check:</b> the exact input fields, the date format (Buddhist Era or Gregorian) and the laser code format. A news report of the DOPA registration bureau lists citizen ID, first name, last name, date of birth and laser ID, and says the result is only "normal" or "abnormal".</li></ul>
 </section>
 
 <footer class="small muted">สร้างจาก <code>specs/debit-card-application.openapi.yaml</code> (source of truth ถ้าไม่ตรงกันให้เชื่อไฟล์ YAML) · design อ้างอิง <code>reports/Option B action ใน body บน Spring Boot.md</code></footer>

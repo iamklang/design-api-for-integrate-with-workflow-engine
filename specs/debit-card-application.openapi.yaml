@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Debit Card Application API (Option B)
-  version: 0.1.0
+  version: 0.2.0
   summary: Status-driven debit card application with one action endpoint.
   description: |
     Status-driven API for applying for a debit card, built on the "Option B" design:
@@ -21,17 +21,41 @@ info:
     from the wrong status gets 409 with the current `allowedActions`.
 
     ## Rules for every action call
-    - **`If-Match` is required.** Send the `ETag` from the last response. Missing gives 428; a stale
-      value gives 412 with the current `ETag`. Strong comparison only: `W/"…"` never matches.
-    - **`Idempotency-Key` is required.** A retry with the same key and the same body replays the first
-      response with `Idempotent-Replayed: true`. The same key with a different body gives 422. Keys are
-      scoped to the caller and the application.
-    - **`data` is strict.** Fields that don't belong to the action give 400 with a JSON Pointer such
-      as `/data/citizenId`. A missing `data` counts as `{}`.
-    - **Errors** are RFC 9457 `application/problem+json` with a stable `type`.
-    - **Check order:** unknown action (400) → role (403) → `data` (400) → idempotency (replay or 422)
-      → application visible to caller (404) → `If-Match` (412) → status (409) → external check (503)
-      → state change.
+    - **`If-Match` is required** (RFC 9110 §13.1.1, RFC 6585 §3). Send the `ETag` from the last
+      response. Missing gives 428; a value that does not match gives 412 with the current `ETag`.
+      Comparison is strong, as RFC 9110 requires for If-Match, so a weak tag `W/"…"` never matches
+      and also gives 412.
+    - **`Idempotency-Key` is required** (draft-ietf-httpapi-idempotency-key-header-09). The value is a
+      Structured Field String, so it is sent in double quotes: `Idempotency-Key: "8e03978e-…"`.
+      - Missing or malformed key: 400 (`idempotency-key-missing` / `invalid-idempotency-key`).
+      - Same key, same body: the first response is replayed (draft §2.6).
+      - Same key, different body: 422 (draft §2.7).
+      - Same key while the first request is still running: 409 `idempotency-request-in-progress` (draft §2.6).
+      - **Fingerprint** (draft §2.4): SHA-256 of the whole request body (`action` and `data`) with
+        object keys sorted, so key order does not matter.
+      - **Scope and expiry** (draft §2.3): a key is scoped to the caller and the application and is
+        kept for 24 hours; after that the same key is treated as new.
+    - **`data` is strict.** Fields that don't belong to the action give 400 with a JSON Pointer
+      (RFC 6901) such as `/data/citizenId`. A missing `data` counts as `{}`.
+    - **Errors** are RFC 9457 `application/problem+json` with a stable `type`; the `status` member
+      always equals the HTTP status code (RFC 9457 §3.1.2).
+    - **Check order:** authentication (401) → unknown action (400) → role (403) → `data` (400)
+      → idempotency (replay, 409 or 422) → application visible to caller (404) → `If-Match` (412)
+      → status (409) → external check (503) → state change. Preconditions are evaluated only when
+      the request would otherwise succeed, as RFC 9110 §13.2.1 requires.
+
+    ## Standards this spec follows
+    | Topic | Reference |
+    |---|---|
+    | Description format | OpenAPI 3.1 (document declares 3.1.0; reviewed against the 3.1.1 text, which tools must treat the same), JSON Schema 2020-12 |
+    | HTTP semantics, ETag, If-Match, 412, Retry-After, 401 + WWW-Authenticate | RFC 9110 |
+    | 428 Precondition Required | RFC 6585 §3 |
+    | Bearer token and its challenge | RFC 6750 |
+    | Error body | RFC 9457 (problem details), RFC 6901 (JSON Pointer) |
+    | `Idempotency-Key` | draft-ietf-httpapi-idempotency-key-header-09 (Internet-Draft, not yet an RFC), RFC 9651 (Structured Fields) |
+
+    `Idempotent-Replayed` is **not** defined by any standard; it is a common vendor convention
+    (e.g. Stripe) kept here as an optional hint for clients.
 
     ## Assumptions (confirm with the business)
     - **"papa"** in the requirement is read as **PDPA consent** (Personal Data Protection Act).
@@ -47,8 +71,27 @@ info:
       `Idempotency-Key` and `If-Match`.
     - Only the customer who created the application (role `CUSTOMER`) can see or act on it; other
       customers get 404.
+
+    ## Regulatory points not verified against official text
+    The official Thai texts could not be retrieved while writing this spec (Royal Gazette, AMLO and
+    DOPA sites refused automated access). Confirm these with compliance before go-live:
+    - **PDPA (พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562):** processing needed to issue the card may rest
+      on the contract basis rather than on consent. If so, step 3 should record acknowledgement of
+      the privacy notice plus optional consents only, and `CARD_ISSUANCE` should not be a consent
+      purpose.
+    - **AML/CDD (กฎกระทรวงการตรวจสอบเพื่อทราบข้อเท็จจริงเกี่ยวกับลูกค้า พ.ศ. 2563):** whether a `HIGH`
+      risk customer must be refused, or instead go through enhanced due diligence (a `REFERRED`
+      status).
+    - **BoT market conduct** (ประกาศการบริหารจัดการด้านการให้บริการแก่ลูกค้าอย่างเป็นธรรม): which
+      document must be shown and what evidence of acceptance must be kept.
+    - **DOPA check:** the exact input fields, the date format (Buddhist Era or Gregorian) and the
+      laser code format. A news report of the DOPA registration bureau lists citizen ID, first name,
+      last name, date of birth and laser ID, and says the result is only "normal" or "abnormal".
   contact:
     name: API owner
+externalDocs:
+  description: Option B design and reference implementation (reports/Option B action ใน body บน Spring Boot.md)
+  url: https://github.com/iamklang/design-api-for-integrate-with-workflow-engine
 servers:
   - url: https://api.example.com/v1
 security:
@@ -97,6 +140,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/RequestInProgress' }
         '422': { $ref: '#/components/responses/IdempotencyKeyReused' }
 
   /debit-card-applications/{applicationId}:
@@ -241,18 +285,23 @@ components:
       name: If-Match
       in: header
       required: true
-      description: '`ETag` from the last response, e.g. `"3"`. Missing → 428, stale → 412.'
-      schema: { type: string, pattern: '^"[0-9]+"$|^\*$' }
+      description: |
+        RFC 9110 `If-Match = "*" / #entity-tag`. Normally the single `ETag` from the last response,
+        e.g. `"3"`. Missing → 428. No listed tag matches the current version (strong comparison,
+        so `W/"3"` never matches) → 412. `*` matches any existing application.
+      schema: { type: string, minLength: 1 }
       example: '"3"'
     IdempotencyKey:
       name: Idempotency-Key
       in: header
       required: true
       description: |
-        Unique per intended operation (a new UUID per user tap, reused on retries of that tap).
-        Same key + same body → replay; same key + different body → 422. Kept for 24 hours.
-      schema: { type: string, pattern: '^[A-Za-z0-9_\-:.]{8,128}$' }
-      example: 0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b77
+        Structured Field String (RFC 9651), so the value is in double quotes. Inside the quotes:
+        8–128 characters from `A-Z a-z 0-9 _ - : .`; a UUID is recommended. Use a new key per
+        intended operation (per user tap) and the same key for retries of it. Missing → 400,
+        same key + different body → 422, same key while still processing → 409. Kept 24 hours.
+      schema: { type: string, pattern: '^"[A-Za-z0-9_\-:.]{8,128}"$' }
+      example: '"0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b77"'
 
   headers:
     ETag:
@@ -260,8 +309,17 @@ components:
       schema: { type: string }
       example: '"4"'
     IdempotentReplayed:
-      description: '`true` when this response is a replay of an earlier call with the same key.'
+      description: |
+        Non-standard hint (vendor convention, e.g. Stripe; not in the Idempotency-Key draft):
+        `true` when this response is a replay of an earlier call with the same key.
       schema: { type: string, enum: ['true'] }
+    WWWAuthenticate:
+      description: |
+        Required on every 401 (RFC 9110 §15.5.2). Bearer challenge per RFC 6750 §3, e.g.
+        `Bearer realm="debit-card"` or, for a bad token,
+        `Bearer realm="debit-card", error="invalid_token"`.
+      schema: { type: string }
+      example: 'Bearer realm="debit-card", error="invalid_token"'
 
   schemas:
     CreateApplicationRequest:
@@ -350,6 +408,7 @@ components:
               type: string
               maxLength: 32
             accepted:
+              type: boolean
               const: true
 
     AcceptPdpaConsentAction:
@@ -433,6 +492,7 @@ components:
           properties:
             termsAccepted:
               description: Acceptance of the card terms and conditions shown on the summary screen.
+              type: boolean
               const: true
 
     CancelAction:
@@ -527,20 +587,29 @@ components:
       required: [action, method, href]
       properties:
         action: { $ref: '#/components/schemas/ActionName' }
-        method: { type: string, const: POST }
+        method: { type: string, enum: [POST] }
         href: { type: string, format: uri-reference }
 
     Problem:
-      description: RFC 9457 problem details.
+      description: |
+        RFC 9457 problem details. `errors`, `currentStatus` and `allowedActions` are extension
+        members (RFC 9457 §3.2); clients must ignore extension members they don't know.
       type: object
       required: [type, title, status]
       properties:
         type:
           type: string
           format: uri
-          description: Stable identifier; clients switch on this, not on `detail`.
+          description: |
+            Stable identifier; clients switch on this, not on `detail` (RFC 9457 §3.1.1). In
+            production each type URI should resolve to a page that explains the problem (§4);
+            `api.example.com` is a placeholder.
         title: { type: string }
-        status: { type: integer }
+        status:
+          description: Same value as the HTTP status code (RFC 9457 §3.1.2).
+          type: integer
+          minimum: 400
+          maximum: 599
         detail: { type: string }
         instance: { type: string, format: uri-reference }
         errors:
@@ -565,7 +634,7 @@ components:
   responses:
     BadRequest:
       description: |
-        `invalid-payload` (field errors with `pointer`), `unknown-action`, or `invalid-idempotency-key`.
+        `invalid-payload` (field errors with `pointer`), `unknown-action`, `idempotency-key-missing` or `invalid-idempotency-key`.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -595,8 +664,24 @@ components:
                 title: Unknown action
                 status: 400
                 detail: 'Action "APPROVE" does not exist.'
+            idempotencyKeyMissing:
+              summary: Idempotency-Key header missing (draft §2.7)
+              value:
+                type: https://api.example.com/problems/idempotency-key-missing
+                title: Idempotency-Key required
+                status: 400
+                detail: 'Send an Idempotency-Key header, e.g. Idempotency-Key: "<uuid>". See the type URI for details.'
+            invalidIdempotencyKey:
+              summary: Idempotency-Key not a quoted string of 8–128 allowed characters
+              value:
+                type: https://api.example.com/problems/invalid-idempotency-key
+                title: Invalid Idempotency-Key
+                status: 400
     Unauthorized:
-      description: Missing or invalid access token.
+      description: Missing or invalid access token. Always carries `WWW-Authenticate` (RFC 9110 §15.5.2, RFC 6750 §3).
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWWAuthenticate'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -623,17 +708,36 @@ components:
             title: Application not found
             status: 404
     ActionNotAllowed:
-      description: The action is not allowed in the current status (e.g. skipping a step).
+      description: |
+        `action-not-allowed`: the action is not allowed in the current status (e.g. skipping a step).
+        `idempotency-request-in-progress`: a request with the same `Idempotency-Key` is still being
+        processed (Idempotency-Key draft §2.6); retry later with the same key.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            actionNotAllowed:
+              value:
+                type: https://api.example.com/problems/action-not-allowed
+                title: Action not allowed in current status
+                status: 409
+                detail: VERIFY_DOPA is not allowed when status is RISK_CHECKED.
+                currentStatus: RISK_CHECKED
+                allowedActions: [ACCEPT_MARKET_CONDUCT, CANCEL]
+            requestInProgress:
+              value:
+                type: https://api.example.com/problems/idempotency-request-in-progress
+                title: A request with this Idempotency-Key is still being processed
+                status: 409
+    RequestInProgress:
+      description: A request with the same `Idempotency-Key` is still being processed (Idempotency-Key draft §2.6).
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
           example:
-            type: https://api.example.com/problems/action-not-allowed
-            title: Action not allowed in current status
+            type: https://api.example.com/problems/idempotency-request-in-progress
+            title: A request with this Idempotency-Key is still being processed
             status: 409
-            detail: VERIFY_DOPA is not allowed when status is RISK_CHECKED.
-            currentStatus: RISK_CHECKED
-            allowedActions: [ACCEPT_MARKET_CONDUCT, CANCEL]
     PreconditionFailed:
       description: '`If-Match` does not match the current version. Re-read the application and retry.'
       headers:
@@ -646,7 +750,7 @@ components:
             type: https://api.example.com/problems/precondition-failed
             title: Application was changed
             status: 412
-            detail: 'If-Match "2" does not match current version "3".'
+            detail: 'If-Match "2" does not match current version "3". Read the application and retry with the new ETag.'
     PreconditionRequired:
       description: '`If-Match` header is missing.'
       content:
@@ -656,6 +760,7 @@ components:
             type: https://api.example.com/problems/precondition-required
             title: If-Match required
             status: 428
+            detail: 'This request must be conditional. Read the application, then send its ETag in If-Match, e.g. If-Match: "3".'
     IdempotencyKeyReused:
       description: The `Idempotency-Key` was already used with a different request body.
       content:
