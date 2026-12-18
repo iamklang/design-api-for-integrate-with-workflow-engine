@@ -157,7 +157,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
   <h1>Debit Card Application API (Option B)</h1>
   <p class="lede">สมัครบัตรเดบิตใน 5 step: check risk level, accept market conduct, accept PDPA, check DOPA และ confirm ทุก step ใช้ endpoint เดียว <code>POST /debit-card-applications/{id}/actions</code> กับ body <code>{"action": ..., "data": {...}}</code> ตาม design Option B</p>
   <div class="stamp">
-    <span>version 0.2.0</span><span>https://api.example.com/v1</span><span>Bearer JWT · role CUSTOMER</span><span>If-Match + Idempotency-Key บังคับ</span><span>ตรวจกับ RFC 9110 · 9457 · 6585 · 6750 · Idempotency-Key draft-09 แล้ว</span>
+    <span>version 0.15.0</span><span>https://api.example.com/v1</span><span>Bearer JWT · role CUSTOMER</span><span>If-Match + Idempotency-Key บังคับ</span><span>ตรวจกับ RFC 9110 · 9457 · 6585 · 6750 · Idempotency-Key draft-09 แล้ว</span>
   </div>
   <nav class="toc" aria-label="สารบัญ">
     <a href="#flow">Flow</a>
@@ -183,12 +183,61 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td>4</td><td>Check DOPA</td><td><code>VERIFY_DOPA</code></td><td><code>PDPA_CONSENT_ACCEPTED</code></td><td><code>DOPA_VERIFIED</code>; on a mismatch the status stays; after 3 mismatches <code>REJECTED</code></td></tr>
 <tr><td>5</td><td>Confirm</td><td><code>CONFIRM</code></td><td><code>DOPA_VERIFIED</code></td><td><code>CONFIRMED</code></td></tr>
 <tr><td>-</td><td>Cancel</td><td><code>CANCEL</code></td><td>any non-final status</td><td><code>CANCELLED</code></td></tr>
+<tr><td>-</td><td>Expire (server, no action)</td><td>none</td><td>any non-final status, at <code>expiresAt</code></td><td><code>EXPIRED</code></td></tr>
 </tbody></table></div>
-<p><code>CONFIRMED</code>, <code>REJECTED</code> and <code>CANCELLED</code> are final. Steps cannot be skipped or repeated: an action from the wrong status gets 409 with the current <code>allowedActions</code>.</p>
+<p><code>CONFIRMED</code>, <code>REJECTED</code>, <code>CANCELLED</code> and <code>EXPIRED</code> are final. Steps cannot be skipped or repeated: an action from the wrong status gets 409 with the current <code>allowedActions</code>.</p>
 </section>
 <section id="rules">
 <div class="sec-head"><span class="step">02 · กติกาทุก action</span><h2>กติกาที่ใช้กับทุก action</h2></div>
-<ul><li><b><code>If-Match</code> is required</b> (RFC 9110 §13.1.1, RFC 6585 §3). Send the <code>ETag</code> from the last response. Missing gives 428; a value that does not match gives 412 with the current <code>ETag</code>. Comparison is strong, as RFC 9110 requires for If-Match, so a weak tag <code>W/"…"</code> never matches and also gives 412.</li><li><b><code>Idempotency-Key</code> is required</b> (draft-ietf-httpapi-idempotency-key-header-09). The value is a Structured Field String, so it is sent in double quotes: <code>Idempotency-Key: "8e03978e-…"</code>.<ul><li>Missing or malformed key: 400 (<code>idempotency-key-missing</code> / <code>invalid-idempotency-key</code>).</li><li>Same key, same body: the first response is replayed (draft §2.6).</li><li>Same key, different body: 422 (draft §2.7).</li><li>Same key while the first request is still running: 409 <code>idempotency-request-in-progress</code> (draft §2.6).</li><li><b>Fingerprint</b> (draft §2.4): SHA-256 of the whole request body (<code>action</code> and <code>data</code>) with object keys sorted, so key order does not matter.</li><li><b>Scope and expiry</b> (draft §2.3): a key is scoped to the caller and the application and is kept for 24 hours; after that the same key is treated as new.</li></ul></li><li><b><code>data</code> is strict.</b> Fields that don't belong to the action give 400 with a JSON Pointer (RFC 6901) such as <code>/data/citizenId</code>. A missing <code>data</code> counts as <code>{}</code>.</li><li><b>Errors</b> are RFC 9457 <code>application/problem+json</code> with a stable <code>type</code>; the <code>status</code> member always equals the HTTP status code (RFC 9457 §3.1.2).</li><li><b>Check order:</b> authentication (401) → unknown action (400) → role (403) → <code>data</code> (400) → idempotency (replay, 409 or 422) → application visible to caller (404) → <code>If-Match</code> (412) → status (409) → external check (503) → state change. Preconditions are evaluated only when the request would otherwise succeed, as RFC 9110 §13.2.1 requires.</li></ul>
+<ul><li><b><code>If-Match</code> is required</b> (RFC 9110 §13.1.1, RFC 6585 §3). Send the <code>ETag</code> from the last response. Missing gives 428; a value that does not match gives 412 with the current <code>ETag</code>. Comparison is strong, as RFC 9110 requires for If-Match, so a weak tag <code>W/"…"</code> never matches and also gives 412.</li><li><b><code>Idempotency-Key</code> is required</b> (draft-ietf-httpapi-idempotency-key-header-09). The value is a Structured Field String, so it is sent in double quotes: <code>Idempotency-Key: "8e03978e-…"</code>.<ul><li>Missing or malformed key: 400 (<code>idempotency-key-missing</code> / <code>invalid-idempotency-key</code>).</li><li>Same key, same body: the first response is replayed (draft §2.6).</li><li>Same key, different body: 422 (draft §2.7).</li><li>Same key while the first request is still running: 409 <code>idempotency-request-in-progress</code> (draft §2.6).</li><li><b>Fingerprint</b> (draft §2.4): SHA-256 of the whole request body (<code>action</code> and <code>data</code>) with object keys sorted, so key order does not matter.</li><li><b>Scope and expiry</b> (draft §2.3): a key is scoped to the caller and the application and is kept for 24 hours; after that the same key is treated as new.</li></ul></li><li><b><code>data</code> is strict.</b> Fields that don't belong to the action give 400 with a JSON Pointer (RFC 6901) such as <code>/data/citizenId</code>. A missing <code>data</code> counts as <code>{}</code>.</li><li><b>Errors</b> are RFC 9457 <code>application/problem+json</code> with a stable <code>type</code>; the <code>status</code> member always equals the HTTP status code (RFC 9457 §3.1.2).</li><li><b>Step-up for sensitive actions</b> (RFC 9470). <code>VERIFY_DOPA</code> (sends ID card data) and <code>CONFIRM</code> (commits the application) need a token from multi-factor login (<code>acr</code> = <code>urn:bank:acr:mfa</code>) issued at most 300 s ago (<code>auth_time</code>). Otherwise the API answers 401 <code>step-up-required</code> with <code>WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="urn:bank:acr:mfa", max_age=300</code>. The client re-authenticates and sends the same request again with the same <code>Idempotency-Key</code>; nothing was stored. <code>allowedActions[].stepUp</code> says in advance which actions need it, so the client can step up before the call.</li><li><b>Check order:</b> authentication (401) → unknown action (400) → step-up (401) → role (403) → <code>data</code> (400) → idempotency (replay, 409 or 422) → application visible to caller (404) → <code>If-Match</code> (412) → status (409) → external check (503) → state change. Preconditions are evaluated only when the request would otherwise succeed, as RFC 9110 §13.2.1 requires.</li></ul>
+<h3>Retry และการเรียกระบบภายนอก</h3>
+<p><code>CHECK_RISK_LEVEL</code> and <code>VERIFY_DOPA</code> call an external system inside the request. Every outcome below leaves the application either fully changed or not changed at all.</p>
+<ul><li><b>Time budget.</b> The server gives the risk engine 3 s and DOPA 5 s, and answers within 8 s. Clients should wait at least 10 s before giving up on a response.</li><li><b>External system slow or down → 503</b> with <code>Retry-After</code> (RFC 9110 §10.2.3). Nothing changed and the DOPA attempt is <b>not</b> counted. When the circuit breaker is open the 503 comes at once, without calling the system.</li><li><b>503 is not stored under the <code>Idempotency-Key</code>.</b> Only final outcomes (2xx and 4xx other than 409 <code>idempotency-request-in-progress</code>) are stored and replayed, so a retry with the same key runs the action again instead of replaying the 503.</li><li><b>Client lost the response</b> (timeout, dropped connection): send the same request again with the same <code>Idempotency-Key</code> and <code>If-Match</code>. It is replayed if it finished, gets 409 <code>idempotency-request-in-progress</code> if it is still running, or runs if it never started. After a 409, wait about 1 s and try again.</li><li><b>Retry policy for clients:</b> at most 3 retries, waiting <code>Retry-After</code> when present, otherwise exponential backoff with jitter (1 s, 2 s, 4 s). After that, show "try again later". The application stays in its status, so the customer can resume from <code>GET</code> later.</li><li><b>No application is left half-way.</b> Every non-final application has <code>expiresAt</code>, 30 days after <code>createdAt</code>. At that time the server moves it to <code>EXPIRED</code> (final, no <code>allowedActions</code>); in the Camunda process this is a timer boundary event on the waiting task. An action sent after that gets 409 <code>action-not-allowed</code> with <code>currentStatus: EXPIRED</code>. <code>expiresAt</code> does not move when a step completes, so a customer cannot keep an old risk result or document acceptance alive forever.</li><li><b>Repeating is safe.</b> A risk check reads the profile, and a DOPA check only verifies; neither has an external side effect, so a second call after an unclear failure cannot cause harm.</li></ul>
+<h3>Executable flows (Arazzo)</h3>
+<p><code>debit-card-application.arazzo.yaml</code> (Arazzo 1.0.1) describes two runnable flows against this spec: <code>applyHappyPath</code> (create, five steps, <code>CONFIRMED</code>) and <code>guardRails</code> (replay with the same key, stale <code>ETag</code> → 412, skipped step → 409, <code>CANCEL</code>). Each step chains <code>ETag</code> → <code>If-Match</code> and takes document values from the previous response. Run them against a test environment with an Arazzo runner; <code>validate_spec.py</code> checks that they still match this spec.</p>
+<h3>Naming conventions</h3>
+<div class="tbl"><table>
+<thead><tr><th>Thing</th><th>Pattern</th><th>Example</th></tr></thead>
+<tbody>
+<tr><td>Action</td><td><code>VERB_OBJECT</code>, imperative</td><td><code>VERIFY_DOPA</code>, <code>ACCEPT_PDPA_CONSENT</code></td></tr>
+<tr><td>Status</td><td><code>OBJECT_PAST-PARTICIPLE</code>: what is true after the action</td><td><code>DOPA_VERIFIED</code>, <code>PDPA_CONSENT_ACCEPTED</code></td></tr>
+<tr><td>Step result</td><td>camelCase noun under <code>steps</code></td><td><code>steps.dopa</code>, <code>steps.pdpaConsent</code></td></tr>
+<tr><td>Fields</td><td>camelCase; <code>…At</code> for timestamps (RFC 3339), <code>…Masked</code> for masked values, <code>…Code</code> for coded values</td><td><code>checkedAt</code>, <code>citizenIdMasked</code>, <code>reasonCode</code></td></tr>
+<tr><td>Document fields</td><td>the same three names on every document step, request and result</td><td><code>documentId</code>, <code>documentVersion</code>, <code>documentDigest</code></td></tr>
+<tr><td>Problem <code>type</code></td><td>kebab-case under <code>/problems/</code></td><td><code>action-not-allowed</code></td></tr>
+</tbody></table></div>
+<p>Action to status to step result: <code>CHECK_RISK_LEVEL</code> → <code>RISK_CHECKED</code> → <code>riskCheck</code>; <code>ACCEPT_MARKET_CONDUCT</code> → <code>MARKET_CONDUCT_ACCEPTED</code> → <code>marketConduct</code>; <code>ACCEPT_PDPA_CONSENT</code> → <code>PDPA_CONSENT_ACCEPTED</code> → <code>pdpaConsent</code>; <code>VERIFY_DOPA</code> → <code>DOPA_VERIFIED</code> → <code>dopa</code>; <code>CONFIRM</code> → <code>CONFIRMED</code> → <code>confirmation</code>; <code>CANCEL</code> → <code>CANCELLED</code>.</p>
+<h3>Compatibility และ versioning</h3>
+<p>The <code>/v1</code> contract only grows. These changes can ship without notice, so clients must be written to survive them:</p>
+<ul><li><b>New response fields.</b> Ignore fields you don't know (problem members too, RFC 9457 §3.2).</li><li><b>New values in enums marked <code>x-extensible-enum: true</code></b> (status, action, risk level, channel, purpose, DOPA result, rejection reason). Treat an unknown <code>status</code> as "in progress" and drive the screen from <code>allowedActions</code>; skip an <code>allowedActions</code> entry whose <code>action</code> you don't know; show an unknown <code>reasonCode</code> as a generic rejection. Generated clients must not fail on unknown enum values. With openapi-generator set <code>enumUnknownDefaultCase=true</code> (adds an <code>unknown_default_open_api</code> value); with hand-written Jackson models enable <code>READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE</code> and mark an <code>UNKNOWN</code> constant with <code>@JsonEnumDefaultValue</code>.</li><li><b>New steps and actions.</b> A new step appears as a new <code>status</code>, a new <code>action</code> in <code>allowedActions</code> and a new <code>oneOf</code> member. Old clients keep working as long as they follow <code>allowedActions</code> rather than a hard-coded step order; <code>progress.totalSteps</code> changes too.</li><li><b>New problem <code>type</code>s.</b> Fall back on the HTTP status for types you don't know.</li></ul>
+<p>Breaking changes go to <code>/v2</code>: removing or renaming a field or value, making an optional request field required, or changing a field's meaning. <code>/v1</code> keeps running for at least 12 months after <code>/v2</code> ships. During that period every <code>/v1</code> success response carries:</p>
+<pre><code>Deprecation: @1814400000
+Sunset: Sat, 01 Jul 2028 00:00:00 GMT
+Link: &lt;https://api.example.com/docs/v1-deprecation&gt;; rel=&quot;deprecation&quot;; type=&quot;text/html&quot;</code></pre>
+<p><code>Deprecation</code> (RFC 9745) is when <code>/v1</code> became deprecated, <code>Sunset</code> (RFC 8594) is when it stops answering, at least 12 months later. Clients should alert on the first <code>Deprecation</code> header they see. The headers are declared on every 2xx response, so generated clients can read them. <code>info.version</code> follows semantic versioning for the document: minor for additive changes, major only together with a new path version.</p>
+<h3>การจัดการข้อมูลส่วนบุคคล</h3>
+<p>Fields marked <code>x-pii: true</code> are personal data. They are <code>writeOnly</code>: accepted in requests, never returned in any response.</p>
+<ul><li><b>Use, then drop.</b> <code>VERIFY_DOPA</code> inputs are sent to DOPA and discarded. The server keeps only <code>result</code>, <code>citizenIdMasked</code> and <code>checkedAt</code>. The laser code, names and date of birth are not stored.</li><li><b>Not in logs.</b> Request and response bodies of <code>/actions</code> and of create are not logged; access logs keep method, path, status and the <code>Idempotency-Key</code> only. Problem <code>detail</code> and <code>errors[].detail</code> name the field, never its value.</li><li><b>Not in the idempotency store.</b> It keeps the request fingerprint (SHA-256) and the response, which by the rule above holds no <code>x-pii</code> values.</li><li><b>Not cached.</b> Every response that carries application data sends <code>Cache-Control: no-store</code> (RFC 9111 §5.2.2.5), so shared and browser caches keep no copy.</li><li><b>Masked output.</b> Account number as <code>******7890</code>, citizen ID as <code>x-xxxx-xxxxx-45-8</code>.</li></ul>
+<h3>Problem types</h3>
+<p>Every error <code>type</code> is defined here, as RFC 9457 §4 asks of a new problem type. Each URI is absolute (§3.1.1) and must resolve to an HTML page with this row's content (§4); publish those pages under <code>https://api.example.com/problems/</code> (placeholder host) before go-live.</p>
+<div class="tbl"><table>
+<thead><tr><th><code>type</code> (under <code>/problems/</code>)</th><th>Status</th><th>Title</th><th>When</th><th>What the client does</th></tr></thead>
+<tbody>
+<tr><td><code>invalid-payload</code></td><td>400</td><td>Invalid request data</td><td><code>data</code> fails the action's schema; <code>errors[].pointer</code> names each field</td><td>Fix the fields and send a new request with a new key</td></tr>
+<tr><td><code>unknown-action</code></td><td>400</td><td>Unknown action</td><td><code>action</code> is not in the enum</td><td>Update the client</td></tr>
+<tr><td><code>idempotency-key-missing</code></td><td>400</td><td>Idempotency-Key required</td><td>No <code>Idempotency-Key</code> header</td><td>Add a quoted key and resend</td></tr>
+<tr><td><code>invalid-idempotency-key</code></td><td>400</td><td>Invalid Idempotency-Key</td><td>Key not a quoted 8–128 character string</td><td>Send a valid key</td></tr>
+<tr><td><code>unauthorized</code></td><td>401</td><td>Unauthorized</td><td>Token missing, expired or invalid</td><td>Get a new token</td></tr>
+<tr><td><code>step-up-required</code></td><td>401</td><td>Stronger authentication required</td><td><code>VERIFY_DOPA</code>/<code>CONFIRM</code> without a fresh MFA login</td><td>Log in with <code>acr_values</code> within <code>max_age</code>, resend with the same key</td></tr>
+<tr><td><code>forbidden-action</code></td><td>403</td><td>Action not permitted for your role</td><td>Role may not send this action</td><td>Do not retry</td></tr>
+<tr><td><code>not-found</code></td><td>404</td><td>Application not found</td><td>Unknown id or another customer's application</td><td>Do not retry</td></tr>
+<tr><td><code>action-not-allowed</code></td><td>409</td><td>Action not allowed in current status</td><td>Wrong step for the status; body has <code>currentStatus</code> and <code>allowedActions</code></td><td>Re-read and follow <code>allowedActions</code></td></tr>
+<tr><td><code>idempotency-request-in-progress</code></td><td>409</td><td>Request still being processed</td><td>Same key while the first call runs</td><td>Wait about 1 s, resend with the same key</td></tr>
+<tr><td><code>precondition-failed</code></td><td>412</td><td>Application was changed</td><td><code>If-Match</code> does not match (or is weak)</td><td>Re-read, retry with the new <code>ETag</code> and a new key</td></tr>
+<tr><td><code>idempotency-key-reused</code></td><td>422</td><td>Idempotency-Key reused with a different request</td><td>Same key, different body</td><td>Use a new key for a new request</td></tr>
+<tr><td><code>precondition-required</code></td><td>428</td><td>If-Match required</td><td>No <code>If-Match</code></td><td>Read the application and send its <code>ETag</code></td></tr>
+<tr><td><code>dependency-unavailable</code></td><td>503</td><td>Verification service unavailable</td><td>Risk engine or DOPA timed out or circuit open</td><td>Wait <code>Retry-After</code>, resend with the same key</td></tr>
+</tbody></table></div>
 <h3>Standards ที่ spec นี้อ้างอิง</h3>
 <div class="tbl"><table>
 <thead><tr><th>Topic</th><th>Reference</th></tr></thead>
@@ -196,6 +245,12 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td>Description format</td><td>OpenAPI 3.1 (document declares 3.1.0; reviewed against the 3.1.1 text, which tools must treat the same), JSON Schema 2020-12</td></tr>
 <tr><td>HTTP semantics, ETag, If-Match, 412, Retry-After, 401 + WWW-Authenticate</td><td>RFC 9110</td></tr>
 <tr><td>428 Precondition Required</td><td>RFC 6585 §3</td></tr>
+<tr><td><code>Cache-Control: no-store</code> on data responses</td><td>RFC 9111 §5.2.2.5</td></tr>
+<tr><td><code>writeOnly</code> for personal data fields</td><td>JSON Schema 2020-12 Validation §9.4, OpenAPI 3.1</td></tr>
+<tr><td>Deprecation and sunset of <code>/v1</code> (headers on every 2xx)</td><td>RFC 9745, RFC 8594, RFC 8288 <code>Link</code></td></tr>
+<tr><td>Document integrity and caching</td><td>RFC 9530 <code>Repr-Digest</code>, RFC 8246 <code>immutable</code></td></tr>
+<tr><td>End-to-end flows</td><td>Arazzo Specification 1.0.1 (OpenAPI Initiative)</td></tr>
+<tr><td>Step-up authentication challenge</td><td>RFC 9470</td></tr>
 <tr><td>Bearer token and its challenge</td><td>RFC 6750</td></tr>
 <tr><td>Error body</td><td>RFC 9457 (problem details), RFC 6901 (JSON Pointer)</td></tr>
 <tr><td><code>Idempotency-Key</code></td><td>draft-ietf-httpapi-idempotency-key-header-09 (Internet-Draft, not yet an RFC), RFC 9651 (Structured Fields)</td></tr>
@@ -222,9 +277,9 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
 <tbody>
-<tr><td><span class="code-st st-2">201</span></td><td>Application created.</td><td><code>application/json</code></td><td><code>Location</code>, <code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
+<tr><td><span class="code-st st-2">201</span></td><td>Application created.</td><td><code>application/json</code></td><td><code>Deprecation</code>, <code>Sunset</code>, <code>Link</code>, <code>Cache-Control</code>, <code>Location</code>, <code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
 <tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code><br><code>idempotency-key-missing</code><br><code>invalid-idempotency-key</code></td><td></td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td><td><code>unauthorized</code></td><td><code>WWW-Authenticate</code></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token (<code>unauthorized</code>), or a token too weak or too old for a sensitive action (<code>step-up-required</code>, RFC 9470). Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3); for step-up it has <code>error="insufficient_user_authentication"</code> with <code>acr_values</code> and <code>max_age</code>.</td><td><code>unauthorized</code><br><code>step-up-required</code></td><td><code>WWW-Authenticate</code></td></tr>
 <tr><td><span class="code-st st-4">403</span></td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td><td><code>forbidden-action</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">409</span></td><td>A request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6).</td><td><code>idempotency-request-in-progress</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">422</span></td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td><td><code>idempotency-key-reused</code></td><td></td></tr>
@@ -232,8 +287,13 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <details class="ex"><summary>201 · draft</summary><pre><span class="lang">json</span><code>{
   "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
   "status": "DRAFT",
+  "progress": {
+    "completedSteps": 0,
+    "totalSteps": 5
+  },
   "accountNumberMasked": "******7890",
   "cardProductCode": "DEBIT_STANDARD",
+  "expiresAt": "2027-01-15T09:00:00Z",
   "steps": {},
   "allowedActions": [
     {
@@ -264,27 +324,46 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
 <tbody>
-<tr><td><span class="code-st st-2">200</span></td><td>Current state. Use the <code>ETag</code> as <code>If-Match</code> on the next action.</td><td><code>application/json</code></td><td><code>ETag</code></td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td><td><code>unauthorized</code></td><td><code>WWW-Authenticate</code></td></tr>
+<tr><td><span class="code-st st-2">200</span></td><td>Current state. Use the <code>ETag</code> as <code>If-Match</code> on the next action.</td><td><code>application/json</code></td><td><code>Deprecation</code>, <code>Sunset</code>, <code>Link</code>, <code>Cache-Control</code>, <code>ETag</code></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token (<code>unauthorized</code>), or a token too weak or too old for a sensitive action (<code>step-up-required</code>, RFC 9470). Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3); for step-up it has <code>error="insufficient_user_authentication"</code> with <code>acr_values</code> and <code>max_age</code>.</td><td><code>unauthorized</code><br><code>step-up-required</code></td><td><code>WWW-Authenticate</code></td></tr>
 <tr><td><span class="code-st st-4">404</span></td><td>No such application, or it belongs to another customer.</td><td><code>not-found</code></td><td></td></tr>
 </tbody></table></div>
 <details class="ex"><summary>200 · dopaVerified</summary><pre><span class="lang">json</span><code>{
   "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
   "status": "DOPA_VERIFIED",
+  "progress": {
+    "completedSteps": 4,
+    "totalSteps": 5
+  },
   "accountNumberMasked": "******7890",
   "cardProductCode": "DEBIT_STANDARD",
+  "expiresAt": "2027-01-15T09:00:00Z",
   "steps": {
     "riskCheck": {
       "riskLevel": "LOW",
-      "checkedAt": "2026-12-16T09:00:05Z"
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
     },
     "marketConduct": {
-      "disclosureId": "MC-DEBIT-STANDARD",
-      "disclosureVersion": "2026.03",
-      "acceptedAt": "2026-12-16T09:01:00Z"
+      "documentId": "MC-DEBIT-STANDARD",
+      "documentVersion": "2026.03",
+      "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+      "acceptedAt": "2026-12-16T09:01:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+      }
     },
     "pdpaConsent": {
-      "consentVersion": "2026.01",
+      "documentId": "PDPA-NOTICE",
+      "documentVersion": "2026.01",
+      "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
       "purposes": [
         {
           "purposeCode": "CARD_ISSUANCE",
@@ -295,20 +374,34 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
           "granted": false
         }
       ],
-      "acceptedAt": "2026-12-16T09:02:00Z"
+      "acceptedAt": "2026-12-16T09:02:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b73"
+      }
     },
     "dopa": {
       "result": "MATCHED",
       "citizenIdMasked": "x-xxxx-xxxxx-45-8",
       "attemptsRemaining": 2,
-      "checkedAt": "2026-12-16T09:04:00Z"
+      "checkedAt": "2026-12-16T09:04:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b75"
+      }
     }
   },
   "allowedActions": [
     {
       "action": "CONFIRM",
       "method": "POST",
-      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+      "stepUp": {
+        "acrValues": "urn:bank:acr:mfa",
+        "maxAge": 300
+      }
     },
     {
       "action": "CANCEL",
@@ -319,11 +412,67 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
   "createdAt": "2026-12-16T09:00:00Z",
   "updatedAt": "2026-12-16T09:04:00Z"
 }</code></pre></details>
+<details class="ex"><summary>200 · expired</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "EXPIRED",
+  "progress": {
+    "completedSteps": 2,
+    "totalSteps": 5
+  },
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "LOW",
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
+    },
+    "marketConduct": {
+      "documentId": "MC-DEBIT-STANDARD",
+      "documentVersion": "2026.03",
+      "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+      "acceptedAt": "2026-12-16T09:01:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+      }
+    }
+  },
+  "allowedActions": [],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2027-01-15T09:00:00Z"
+}</code></pre></details>
+</div>
+<div class="op" id="getCustomerDocument">
+<div class="op-head"><span class="verb verb-get">GET</span><span class="path">/documents/{documentId}/{documentVersion}</span></div>
+<p><b>Fetch the exact document a step asks the customer to read</b> · <code>getCustomerDocument</code></p>
+<p>Follow <code>allowedActions[].document.href</code>. A document version never changes, so the response is cacheable for a long time and carries its SHA-256 in <code>Repr-Digest</code> (RFC 9530). The client can check it against <code>document.sha256</code> before display (same bytes; hex there, base64 here). It holds no personal data, so unlike application responses it may be cached.</p>
+<h4>Parameters</h4>
+<div class="tbl"><table>
+<thead><tr><th>Name</th><th>In</th><th>Schema</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>documentId</code><span class="req">required</span></td><td>path</td><td>string<br>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td></td></tr>
+<tr><td><code>documentVersion</code><span class="req">required</span></td><td>path</td><td>string<br>max length <code>32</code></td><td></td></tr>
+</tbody></table></div>
+<h4>Responses</h4>
+<div class="tbl"><table>
+<thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
+<tbody>
+<tr><td><span class="code-st st-2">200</span></td><td>The document as served to the customer, byte for byte.</td><td><code>text/html</code></td><td><code>Deprecation</code>, <code>Sunset</code>, <code>Link</code>, <code>ETag</code>, <code>Repr-Digest</code>, <code>Cache-Control</code></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token (<code>unauthorized</code>), or a token too weak or too old for a sensitive action (<code>step-up-required</code>, RFC 9470). Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3); for step-up it has <code>error="insufficient_user_authentication"</code> with <code>acr_values</code> and <code>max_age</code>.</td><td><code>unauthorized</code><br><code>step-up-required</code></td><td><code>WWW-Authenticate</code></td></tr>
+<tr><td><span class="code-st st-4">404</span></td><td>No such application, or it belongs to another customer.</td><td><code>not-found</code></td><td></td></tr>
+</tbody></table></div>
 </div>
 <div class="op" id="performDebitCardApplicationAction">
 <div class="op-head"><span class="verb verb-post">POST</span><span class="path">/debit-card-applications/{applicationId}/actions</span></div>
 <p><b>Perform the next step (or cancel)</b> · <code>performDebitCardApplicationAction</code></p>
-<p>One endpoint for all steps. <code>action</code> chooses the step and <code>data</code> carries only that step's fields. Read <code>allowedActions</code> from the last response to know what can be sent next.</p>
+<p>One endpoint for all steps. <code>action</code> chooses the step and <code>data</code> carries only that step's fields. Read <code>allowedActions</code> from the last response to know what can be sent next; for document steps, <code>allowedActions[].document</code> says which document to display and what to send back.</p>
 <h4>Parameters</h4>
 <div class="tbl"><table>
 <thead><tr><th>Name</th><th>In</th><th>Schema</th><th>Description</th></tr></thead>
@@ -340,15 +489,18 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <details class="ex"><summary>Step 2 - accept market conduct disclosure</summary><pre><span class="lang">json</span><code>{
   "action": "ACCEPT_MARKET_CONDUCT",
   "data": {
-    "disclosureId": "MC-DEBIT-STANDARD",
-    "disclosureVersion": "2026.03",
+    "documentId": "MC-DEBIT-STANDARD",
+    "documentVersion": "2026.03",
+    "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
     "accepted": true
   }
 }</code></pre></details>
 <details class="ex"><summary>Step 3 - accept PDPA consent</summary><pre><span class="lang">json</span><code>{
   "action": "ACCEPT_PDPA_CONSENT",
   "data": {
-    "consentVersion": "2026.01",
+    "documentId": "PDPA-NOTICE",
+    "documentVersion": "2026.01",
+    "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
     "purposes": [
       {
         "purposeCode": "CARD_ISSUANCE",
@@ -387,33 +539,50 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Status</th><th>Meaning</th><th>Problem type / body</th><th>Headers</th></tr></thead>
 <tbody>
-<tr><td><span class="code-st st-2">200</span></td><td>Action accepted, or replayed from an earlier call with the same <code>Idempotency-Key</code>. For <code>VERIFY_DOPA</code> a mismatch is also 200: check <code>steps.dopa.result</code>.</td><td><code>application/json</code></td><td><code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
+<tr><td><span class="code-st st-2">200</span></td><td>Action accepted, or replayed from an earlier call with the same <code>Idempotency-Key</code>. For <code>VERIFY_DOPA</code> a mismatch is also 200: check <code>steps.dopa.result</code>.</td><td><code>application/json</code></td><td><code>Deprecation</code>, <code>Sunset</code>, <code>Link</code>, <code>Cache-Control</code>, <code>ETag</code>, <code>Idempotent-Replayed</code></td></tr>
 <tr><td><span class="code-st st-4">400</span></td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td><td><code>invalid-payload</code><br><code>unknown-action</code><br><code>idempotency-key-missing</code><br><code>invalid-idempotency-key</code></td><td></td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td><td><code>unauthorized</code></td><td><code>WWW-Authenticate</code></td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td>Missing or invalid access token (<code>unauthorized</code>), or a token too weak or too old for a sensitive action (<code>step-up-required</code>, RFC 9470). Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3); for step-up it has <code>error="insufficient_user_authentication"</code> with <code>acr_values</code> and <code>max_age</code>.</td><td><code>unauthorized</code><br><code>step-up-required</code></td><td><code>WWW-Authenticate</code></td></tr>
 <tr><td><span class="code-st st-4">403</span></td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td><td><code>forbidden-action</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">404</span></td><td>No such application, or it belongs to another customer.</td><td><code>not-found</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">409</span></td><td><code>action-not-allowed</code>: the action is not allowed in the current status (e.g. skipping a step). <code>idempotency-request-in-progress</code>: a request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6); retry later with the same key.</td><td><code>action-not-allowed</code><br><code>idempotency-request-in-progress</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">412</span></td><td><code>If-Match</code> does not match the current version. Re-read the application and retry.</td><td><code>precondition-failed</code></td><td><code>ETag</code></td></tr>
 <tr><td><span class="code-st st-4">422</span></td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td><td><code>idempotency-key-reused</code></td><td></td></tr>
 <tr><td><span class="code-st st-4">428</span></td><td><code>If-Match</code> header is missing.</td><td><code>precondition-required</code></td><td></td></tr>
-<tr><td><span class="code-st st-5">503</span></td><td>The risk engine or DOPA did not answer. Nothing changed. Retry after <code>Retry-After</code> seconds with the same <code>Idempotency-Key</code> and <code>If-Match</code>.</td><td><code>dependency-unavailable</code></td><td><code>Retry-After</code></td></tr>
+<tr><td><span class="code-st st-5">503</span></td><td>The risk engine or DOPA did not answer within its time budget, or its circuit breaker is open. Nothing changed and no DOPA attempt was counted. This response is not stored under the <code>Idempotency-Key</code>: retry after <code>Retry-After</code> seconds with the same key and <code>If-Match</code>.</td><td><code>dependency-unavailable</code></td><td><code>Retry-After</code>, <code>Cache-Control</code></td></tr>
 </tbody></table></div>
 <details class="ex"><summary>200 · afterRiskCheck</summary><pre><span class="lang">json</span><code>{
   "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
   "status": "RISK_CHECKED",
+  "progress": {
+    "completedSteps": 1,
+    "totalSteps": 5
+  },
   "accountNumberMasked": "******7890",
   "cardProductCode": "DEBIT_STANDARD",
+  "expiresAt": "2027-01-15T09:00:00Z",
   "steps": {
     "riskCheck": {
       "riskLevel": "LOW",
-      "checkedAt": "2026-12-16T09:00:05Z"
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
     }
   },
   "allowedActions": [
     {
       "action": "ACCEPT_MARKET_CONDUCT",
       "method": "POST",
-      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+      "document": {
+        "id": "MC-DEBIT-STANDARD",
+        "version": "2026.03",
+        "sha256": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+        "href": "/v1/documents/MC-DEBIT-STANDARD/2026.03"
+      }
     },
     {
       "action": "CANCEL",
@@ -427,12 +596,22 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <details class="ex"><summary>200 · rejectedHighRisk</summary><pre><span class="lang">json</span><code>{
   "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
   "status": "REJECTED",
+  "progress": {
+    "completedSteps": 1,
+    "totalSteps": 5
+  },
   "accountNumberMasked": "******7890",
   "cardProductCode": "DEBIT_STANDARD",
   "steps": {
     "riskCheck": {
       "riskLevel": "HIGH",
-      "checkedAt": "2026-12-16T09:00:05Z"
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
     }
   },
   "rejection": {
@@ -443,23 +622,96 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
   "createdAt": "2026-12-16T09:00:00Z",
   "updatedAt": "2026-12-16T09:00:05Z"
 }</code></pre></details>
-<details class="ex"><summary>200 · dopaMismatch</summary><pre><span class="lang">json</span><code>{
+<details class="ex"><summary>200 · marketConductAccepted</summary><pre><span class="lang">json</span><code>{
   "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
-  "status": "PDPA_CONSENT_ACCEPTED",
+  "status": "MARKET_CONDUCT_ACCEPTED",
+  "progress": {
+    "completedSteps": 2,
+    "totalSteps": 5
+  },
   "accountNumberMasked": "******7890",
   "cardProductCode": "DEBIT_STANDARD",
+  "expiresAt": "2027-01-15T09:00:00Z",
   "steps": {
     "riskCheck": {
       "riskLevel": "LOW",
-      "checkedAt": "2026-12-16T09:00:05Z"
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
     },
     "marketConduct": {
-      "disclosureId": "MC-DEBIT-STANDARD",
-      "disclosureVersion": "2026.03",
-      "acceptedAt": "2026-12-16T09:01:00Z"
+      "documentId": "MC-DEBIT-STANDARD",
+      "documentVersion": "2026.03",
+      "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+      "acceptedAt": "2026-12-16T09:01:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+      }
+    }
+  },
+  "allowedActions": [
+    {
+      "action": "ACCEPT_PDPA_CONSENT",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+      "document": {
+        "id": "PDPA-NOTICE",
+        "version": "2026.01",
+        "sha256": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
+        "href": "/v1/documents/PDPA-NOTICE/2026.01"
+      }
+    },
+    {
+      "action": "CANCEL",
+      "method": "POST",
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+    }
+  ],
+  "createdAt": "2026-12-16T09:00:00Z",
+  "updatedAt": "2026-12-16T09:01:00Z"
+}</code></pre></details>
+<details class="ex"><summary>200 · dopaMismatch</summary><pre><span class="lang">json</span><code>{
+  "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+  "status": "PDPA_CONSENT_ACCEPTED",
+  "progress": {
+    "completedSteps": 3,
+    "totalSteps": 5
+  },
+  "accountNumberMasked": "******7890",
+  "cardProductCode": "DEBIT_STANDARD",
+  "expiresAt": "2027-01-15T09:00:00Z",
+  "steps": {
+    "riskCheck": {
+      "riskLevel": "LOW",
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
+    },
+    "marketConduct": {
+      "documentId": "MC-DEBIT-STANDARD",
+      "documentVersion": "2026.03",
+      "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+      "acceptedAt": "2026-12-16T09:01:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+      }
     },
     "pdpaConsent": {
-      "consentVersion": "2026.01",
+      "documentId": "PDPA-NOTICE",
+      "documentVersion": "2026.01",
+      "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
       "purposes": [
         {
           "purposeCode": "CARD_ISSUANCE",
@@ -470,20 +722,34 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
           "granted": false
         }
       ],
-      "acceptedAt": "2026-12-16T09:02:00Z"
+      "acceptedAt": "2026-12-16T09:02:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b73"
+      }
     },
     "dopa": {
       "result": "NOT_MATCHED",
       "citizenIdMasked": "x-xxxx-xxxxx-45-8",
       "attemptsRemaining": 2,
-      "checkedAt": "2026-12-16T09:03:00Z"
+      "checkedAt": "2026-12-16T09:03:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b74"
+      }
     }
   },
   "allowedActions": [
     {
       "action": "VERIFY_DOPA",
       "method": "POST",
-      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+      "stepUp": {
+        "acrValues": "urn:bank:acr:mfa",
+        "maxAge": 300
+      }
     },
     {
       "action": "CANCEL",
@@ -497,20 +763,39 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <details class="ex"><summary>200 · dopaVerified</summary><pre><span class="lang">json</span><code>{
   "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
   "status": "DOPA_VERIFIED",
+  "progress": {
+    "completedSteps": 4,
+    "totalSteps": 5
+  },
   "accountNumberMasked": "******7890",
   "cardProductCode": "DEBIT_STANDARD",
+  "expiresAt": "2027-01-15T09:00:00Z",
   "steps": {
     "riskCheck": {
       "riskLevel": "LOW",
-      "checkedAt": "2026-12-16T09:00:05Z"
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
     },
     "marketConduct": {
-      "disclosureId": "MC-DEBIT-STANDARD",
-      "disclosureVersion": "2026.03",
-      "acceptedAt": "2026-12-16T09:01:00Z"
+      "documentId": "MC-DEBIT-STANDARD",
+      "documentVersion": "2026.03",
+      "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+      "acceptedAt": "2026-12-16T09:01:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+      }
     },
     "pdpaConsent": {
-      "consentVersion": "2026.01",
+      "documentId": "PDPA-NOTICE",
+      "documentVersion": "2026.01",
+      "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
       "purposes": [
         {
           "purposeCode": "CARD_ISSUANCE",
@@ -521,20 +806,34 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
           "granted": false
         }
       ],
-      "acceptedAt": "2026-12-16T09:02:00Z"
+      "acceptedAt": "2026-12-16T09:02:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b73"
+      }
     },
     "dopa": {
       "result": "MATCHED",
       "citizenIdMasked": "x-xxxx-xxxxx-45-8",
       "attemptsRemaining": 2,
-      "checkedAt": "2026-12-16T09:04:00Z"
+      "checkedAt": "2026-12-16T09:04:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b75"
+      }
     }
   },
   "allowedActions": [
     {
       "action": "CONFIRM",
       "method": "POST",
-      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+      "stepUp": {
+        "acrValues": "urn:bank:acr:mfa",
+        "maxAge": 300
+      }
     },
     {
       "action": "CANCEL",
@@ -548,20 +847,38 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <details class="ex"><summary>200 · confirmed</summary><pre><span class="lang">json</span><code>{
   "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
   "status": "CONFIRMED",
+  "progress": {
+    "completedSteps": 5,
+    "totalSteps": 5
+  },
   "accountNumberMasked": "******7890",
   "cardProductCode": "DEBIT_STANDARD",
   "steps": {
     "riskCheck": {
       "riskLevel": "LOW",
-      "checkedAt": "2026-12-16T09:00:05Z"
+      "ruleSetVersion": "RISK-2026.2",
+      "checkedAt": "2026-12-16T09:00:05Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+      }
     },
     "marketConduct": {
-      "disclosureId": "MC-DEBIT-STANDARD",
-      "disclosureVersion": "2026.03",
-      "acceptedAt": "2026-12-16T09:01:00Z"
+      "documentId": "MC-DEBIT-STANDARD",
+      "documentVersion": "2026.03",
+      "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+      "acceptedAt": "2026-12-16T09:01:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+      }
     },
     "pdpaConsent": {
-      "consentVersion": "2026.01",
+      "documentId": "PDPA-NOTICE",
+      "documentVersion": "2026.01",
+      "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
       "purposes": [
         {
           "purposeCode": "CARD_ISSUANCE",
@@ -572,16 +889,31 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
           "granted": false
         }
       ],
-      "acceptedAt": "2026-12-16T09:02:00Z"
+      "acceptedAt": "2026-12-16T09:02:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b73"
+      }
     },
     "dopa": {
       "result": "MATCHED",
       "citizenIdMasked": "x-xxxx-xxxxx-45-8",
       "attemptsRemaining": 2,
-      "checkedAt": "2026-12-16T09:04:00Z"
+      "checkedAt": "2026-12-16T09:04:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b75"
+      }
     },
     "confirmation": {
-      "confirmedAt": "2026-12-16T09:05:00Z"
+      "confirmedAt": "2026-12-16T09:05:00Z",
+      "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b76"
+      }
     }
   },
   "allowedActions": [],
@@ -602,8 +934,9 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>data.disclosureId</code><span class="req">required</span></td><td>string</td><td>max length <code>64</code></td><td>Market conduct disclosure (product facts and fees) that was shown to the customer.</td></tr>
-<tr><td><code>data.disclosureVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>data.documentId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>data.documentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>data.documentDigest</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
 <tr><td><code>data.accepted</code><span class="req">required</span></td><td><code>true</code> (const)</td><td></td><td></td></tr>
 </tbody></table></div>
 <h3 id="act-accept_pdpa_consent"><code>ACCEPT_PDPA_CONSENT</code></h3>
@@ -611,7 +944,9 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <div class="tbl"><table>
 <thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td><code>data.consentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Must be the current consent version, otherwise 400.</td></tr>
+<tr><td><code>data.documentId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>data.documentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>data.documentDigest</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
 <tr><td><code>data.purposes</code><span class="req">required</span></td><td>array of ConsentPurpose</td><td>min items <code>1</code>, unique items</td><td>One entry per purpose shown. Required purposes (e.g. <code>CARD_ISSUANCE</code>) must be <code>granted: true</code>; optional ones (e.g. <code>MARKETING</code>) may be <code>false</code>.</td></tr>
 <tr><td><code>data.purposes[].purposeCode</code><span class="req">required</span></td><td>string: <code>CARD_ISSUANCE</code>, <code>MARKETING</code>, <code>THIRD_PARTY_SHARING</code></td><td></td><td></td></tr>
 <tr><td><code>data.purposes[].granted</code><span class="req">required</span></td><td>boolean</td><td></td><td></td></tr>
@@ -657,30 +992,59 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <thead><tr><th>Field</th><th>Type</th><th>Constraints</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td><code>id</code><span class="req">required</span></td><td>string (uuid)</td><td></td><td></td></tr>
-<tr><td><code>status</code><span class="req">required</span></td><td>string: <code>DRAFT</code>, <code>RISK_CHECKED</code>, <code>MARKET_CONDUCT_ACCEPTED</code>, <code>PDPA_CONSENT_ACCEPTED</code>, <code>DOPA_VERIFIED</code>, <code>CONFIRMED</code>, <code>REJECTED</code>, <code>CANCELLED</code></td><td></td><td></td></tr>
+<tr><td><code>status</code><span class="req">required</span></td><td>string: <code>DRAFT</code>, <code>RISK_CHECKED</code>, <code>MARKET_CONDUCT_ACCEPTED</code>, <code>PDPA_CONSENT_ACCEPTED</code>, <code>DOPA_VERIFIED</code>, <code>CONFIRMED</code>, <code>REJECTED</code>, <code>CANCELLED</code>, <code>EXPIRED</code></td><td></td><td></td></tr>
+<tr><td><code>progress</code><span class="req">required</span></td><td>Progress</td><td></td><td>Position in the flow, for a progress bar. Derived from <code>status</code>.</td></tr>
+<tr><td><code>progress.completedSteps</code><span class="req">required</span></td><td>integer</td><td>min <code>0</code></td><td></td></tr>
+<tr><td><code>progress.totalSteps</code><span class="req">required</span></td><td>integer</td><td>min <code>1</code></td><td>5 today; may grow when a step is added (see "Compatibility and versioning").</td></tr>
 <tr><td><code>accountNumberMasked</code><span class="req">required</span></td><td>string</td><td></td><td>e.g. <code>******7890</code></td></tr>
 <tr><td><code>cardProductCode</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>expiresAt</code></td><td>string (date-time)</td><td></td><td>When the application expires if not finished (30 days after <code>createdAt</code>). Present only while the status is not final. See "Retries and external checks".</td></tr>
 <tr><td><code>steps</code><span class="req">required</span></td><td>StepResults</td><td></td><td>Results of completed steps; a step not done yet is absent.</td></tr>
 <tr><td><code>steps.riskCheck</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>steps.riskCheck.riskLevel</code><span class="req">required</span></td><td>string: <code>LOW</code>, <code>MEDIUM</code>, <code>HIGH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.ruleSetVersion</code><span class="req">required</span></td><td>string</td><td></td><td>Version of the risk rules or model that produced <code>riskLevel</code>, so the decision can be explained later.</td></tr>
 <tr><td><code>steps.riskCheck.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.riskCheck.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.riskCheck.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.marketConduct</code></td><td>object</td><td></td><td></td></tr>
-<tr><td><code>steps.marketConduct.disclosureId</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>steps.marketConduct.disclosureVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.documentId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>steps.marketConduct.documentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>steps.marketConduct.documentDigest</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
 <tr><td><code>steps.marketConduct.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.marketConduct.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.marketConduct.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.pdpaConsent</code></td><td>object</td><td></td><td></td></tr>
-<tr><td><code>steps.pdpaConsent.consentVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.documentId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>steps.pdpaConsent.documentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>steps.pdpaConsent.documentDigest</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
 <tr><td><code>steps.pdpaConsent.purposes</code><span class="req">required</span></td><td>array of ConsentPurpose</td><td></td><td></td></tr>
 <tr><td><code>steps.pdpaConsent.purposes[].purposeCode</code><span class="req">required</span></td><td>string: <code>CARD_ISSUANCE</code>, <code>MARKETING</code>, <code>THIRD_PARTY_SHARING</code></td><td></td><td></td></tr>
 <tr><td><code>steps.pdpaConsent.purposes[].granted</code><span class="req">required</span></td><td>boolean</td><td></td><td></td></tr>
 <tr><td><code>steps.pdpaConsent.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.pdpaConsent.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.pdpaConsent.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.dopa</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>steps.dopa.result</code><span class="req">required</span></td><td>string: <code>MATCHED</code>, <code>NOT_MATCHED</code></td><td></td><td></td></tr>
 <tr><td><code>steps.dopa.citizenIdMasked</code></td><td>string</td><td></td><td>e.g. <code>x-xxxx-xxxxx-45-8</code></td></tr>
 <tr><td><code>steps.dopa.attemptsRemaining</code><span class="req">required</span></td><td>integer</td><td>min <code>0</code>, max <code>3</code></td><td></td></tr>
+<tr><td><code>steps.dopa.referenceId</code></td><td>string</td><td></td><td>Transaction reference returned by DOPA, if it gives one (not confirmed).</td></tr>
 <tr><td><code>steps.dopa.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.dopa.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.dopa.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.confirmation</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>steps.confirmation.confirmedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.confirmation.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.confirmation.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>rejection</code></td><td>Rejection</td><td></td><td></td></tr>
 <tr><td><code>rejection.reasonCode</code><span class="req">required</span></td><td>string: <code>HIGH_RISK</code>, <code>DOPA_ATTEMPTS_EXCEEDED</code></td><td></td><td></td></tr>
 <tr><td><code>rejection.rejectedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
@@ -688,6 +1052,14 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td><code>allowedActions[].action</code><span class="req">required</span></td><td>string: <code>CHECK_RISK_LEVEL</code>, <code>ACCEPT_MARKET_CONDUCT</code>, <code>ACCEPT_PDPA_CONSENT</code>, <code>VERIFY_DOPA</code>, <code>CONFIRM</code>, <code>CANCEL</code></td><td></td><td></td></tr>
 <tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td>string: <code>POST</code></td><td></td><td></td></tr>
 <tr><td><code>allowedActions[].href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].document</code></td><td>DocumentRef</td><td></td><td>The exact document the customer must see before the action. Display the bytes served at <code>href</code> (<code>text/html</code>), then send <code>id</code>, <code>version</code> and <code>sha256</code> back as <code>documentId</code>, <code>documentVersion</code> and <code>documentDigest</code>. The server checks the digest, so a stale cached copy gives 400 instead of a silently wrong record.</td></tr>
+<tr><td><code>allowedActions[].document.id</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>allowedActions[].document.version</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>allowedActions[].document.sha256</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
+<tr><td><code>allowedActions[].document.href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td>Where to fetch the document; <code>GET /documents/{documentId}/{documentVersion}</code> in this spec.</td></tr>
+<tr><td><code>allowedActions[].stepUp</code></td><td>StepUp</td><td></td><td>Present when the action needs a stronger or fresher login (RFC 9470). Log in with <code>acrValues</code> within the last <code>maxAge</code> seconds before sending it, or expect 401 <code>step-up-required</code>.</td></tr>
+<tr><td><code>allowedActions[].stepUp.acrValues</code><span class="req">required</span></td><td>string</td><td></td><td>e.g. <code>urn:bank:acr:mfa</code></td></tr>
+<tr><td><code>allowedActions[].stepUp.maxAge</code><span class="req">required</span></td><td>integer</td><td>min <code>1</code></td><td>e.g. <code>300</code></td></tr>
 <tr><td><code>createdAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
 <tr><td><code>updatedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
 </tbody></table></div>
@@ -698,24 +1070,49 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tbody>
 <tr><td><code>steps.riskCheck</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>steps.riskCheck.riskLevel</code><span class="req">required</span></td><td>string: <code>LOW</code>, <code>MEDIUM</code>, <code>HIGH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.ruleSetVersion</code><span class="req">required</span></td><td>string</td><td></td><td>Version of the risk rules or model that produced <code>riskLevel</code>, so the decision can be explained later.</td></tr>
 <tr><td><code>steps.riskCheck.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.riskCheck.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.riskCheck.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.riskCheck.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.marketConduct</code></td><td>object</td><td></td><td></td></tr>
-<tr><td><code>steps.marketConduct.disclosureId</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>steps.marketConduct.disclosureVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.documentId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>steps.marketConduct.documentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>steps.marketConduct.documentDigest</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
 <tr><td><code>steps.marketConduct.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.marketConduct.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.marketConduct.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.marketConduct.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.pdpaConsent</code></td><td>object</td><td></td><td></td></tr>
-<tr><td><code>steps.pdpaConsent.consentVersion</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.documentId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>steps.pdpaConsent.documentVersion</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>steps.pdpaConsent.documentDigest</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
 <tr><td><code>steps.pdpaConsent.purposes</code><span class="req">required</span></td><td>array of ConsentPurpose</td><td></td><td></td></tr>
 <tr><td><code>steps.pdpaConsent.purposes[].purposeCode</code><span class="req">required</span></td><td>string: <code>CARD_ISSUANCE</code>, <code>MARKETING</code>, <code>THIRD_PARTY_SHARING</code></td><td></td><td></td></tr>
 <tr><td><code>steps.pdpaConsent.purposes[].granted</code><span class="req">required</span></td><td>boolean</td><td></td><td></td></tr>
 <tr><td><code>steps.pdpaConsent.acceptedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.pdpaConsent.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.pdpaConsent.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.pdpaConsent.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.dopa</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>steps.dopa.result</code><span class="req">required</span></td><td>string: <code>MATCHED</code>, <code>NOT_MATCHED</code></td><td></td><td></td></tr>
 <tr><td><code>steps.dopa.citizenIdMasked</code></td><td>string</td><td></td><td>e.g. <code>x-xxxx-xxxxx-45-8</code></td></tr>
 <tr><td><code>steps.dopa.attemptsRemaining</code><span class="req">required</span></td><td>integer</td><td>min <code>0</code>, max <code>3</code></td><td></td></tr>
+<tr><td><code>steps.dopa.referenceId</code></td><td>string</td><td></td><td>Transaction reference returned by DOPA, if it gives one (not confirmed).</td></tr>
 <tr><td><code>steps.dopa.checkedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.dopa.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.dopa.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.dopa.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 <tr><td><code>steps.confirmation</code></td><td>object</td><td></td><td></td></tr>
 <tr><td><code>steps.confirmation.confirmedAt</code><span class="req">required</span></td><td>string (date-time)</td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation.evidence</code><span class="req">required</span></td><td>StepEvidence</td><td></td><td>Recorded by the server on every step result, never taken from the client: through which channel (from the OAuth client of the access token), by whom (the token subject) and by which request (its <code>Idempotency-Key</code>, which access logs also keep). With the step's own <code>…At</code> time this answers who did what, when, where and through which call. Kept for the retention period the bank defines.</td></tr>
+<tr><td><code>steps.confirmation.evidence.channel</code><span class="req">required</span></td><td>string: <code>MOBILE_APP</code>, <code>INTERNET_BANKING</code>, <code>BRANCH</code></td><td></td><td></td></tr>
+<tr><td><code>steps.confirmation.evidence.actor</code><span class="req">required</span></td><td>string</td><td></td><td>Customer id (token subject), or <code>system</code> for steps the server takes itself.</td></tr>
+<tr><td><code>steps.confirmation.evidence.requestId</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Za-z0-9_\-:.]{8,128}$</code></td><td>The <code>Idempotency-Key</code> of the request that produced this result, without quotes.</td></tr>
 </tbody></table></div>
 <h3><code>rejection</code> และ <code>allowedActions</code></h3>
 <div class="tbl"><table>
@@ -726,6 +1123,14 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td><code>allowedActions[].action</code><span class="req">required</span></td><td>string: <code>CHECK_RISK_LEVEL</code>, <code>ACCEPT_MARKET_CONDUCT</code>, <code>ACCEPT_PDPA_CONSENT</code>, <code>VERIFY_DOPA</code>, <code>CONFIRM</code>, <code>CANCEL</code></td><td></td><td></td></tr>
 <tr><td><code>allowedActions[].method</code><span class="req">required</span></td><td>string: <code>POST</code></td><td></td><td></td></tr>
 <tr><td><code>allowedActions[].href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td></td></tr>
+<tr><td><code>allowedActions[].document</code></td><td>DocumentRef</td><td></td><td>The exact document the customer must see before the action. Display the bytes served at <code>href</code> (<code>text/html</code>), then send <code>id</code>, <code>version</code> and <code>sha256</code> back as <code>documentId</code>, <code>documentVersion</code> and <code>documentDigest</code>. The server checks the digest, so a stale cached copy gives 400 instead of a silently wrong record.</td></tr>
+<tr><td><code>allowedActions[].document.id</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[A-Z0-9][A-Z0-9-]{1,63}$</code></td><td>Stable id of a customer-facing document, e.g. <code>MC-DEBIT-STANDARD</code>, <code>PDPA-NOTICE</code>.</td></tr>
+<tr><td><code>allowedActions[].document.version</code><span class="req">required</span></td><td>string</td><td>max length <code>32</code></td><td>Version of the document. Must be the current version for the card product, otherwise 400.</td></tr>
+<tr><td><code>allowedActions[].document.sha256</code><span class="req">required</span></td><td>string</td><td>pattern <code>^[0-9a-f]{64}$</code></td><td>Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as published by the API for that document version. The server compares it with the digest of the current version; a mismatch gives 400 <code>invalid-payload</code> at this field, so the record proves which text the customer saw, not only which version number was sent.</td></tr>
+<tr><td><code>allowedActions[].document.href</code><span class="req">required</span></td><td>string (uri-reference)</td><td></td><td>Where to fetch the document; <code>GET /documents/{documentId}/{documentVersion}</code> in this spec.</td></tr>
+<tr><td><code>allowedActions[].stepUp</code></td><td>StepUp</td><td></td><td>Present when the action needs a stronger or fresher login (RFC 9470). Log in with <code>acrValues</code> within the last <code>maxAge</code> seconds before sending it, or expect 401 <code>step-up-required</code>.</td></tr>
+<tr><td><code>allowedActions[].stepUp.acrValues</code><span class="req">required</span></td><td>string</td><td></td><td>e.g. <code>urn:bank:acr:mfa</code></td></tr>
+<tr><td><code>allowedActions[].stepUp.maxAge</code><span class="req">required</span></td><td>integer</td><td>min <code>1</code></td><td>e.g. <code>300</code></td></tr>
 </tbody></table></div>
 </section>
 <section id="errors">
@@ -738,7 +1143,8 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/unknown-action</code></td><td>Unknown action</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td></tr>
 <tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/idempotency-key-missing</code></td><td>Idempotency-Key required</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td></tr>
 <tr><td><span class="code-st st-4">400</span></td><td><code>https://api.example.com/problems/invalid-idempotency-key</code></td><td>Invalid Idempotency-Key</td><td><code>invalid-payload</code> (field errors with <code>pointer</code>), <code>unknown-action</code>, <code>idempotency-key-missing</code> or <code>invalid-idempotency-key</code>.</td></tr>
-<tr><td><span class="code-st st-4">401</span></td><td><code>https://api.example.com/problems/unauthorized</code></td><td>Unauthorized</td><td>Missing or invalid access token. Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3).</td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td><code>https://api.example.com/problems/unauthorized</code></td><td>Unauthorized</td><td>Missing or invalid access token (<code>unauthorized</code>), or a token too weak or too old for a sensitive action (<code>step-up-required</code>, RFC 9470). Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3); for step-up it has <code>error="insufficient_user_authentication"</code> with <code>acr_values</code> and <code>max_age</code>.</td></tr>
+<tr><td><span class="code-st st-4">401</span></td><td><code>https://api.example.com/problems/step-up-required</code></td><td>Stronger authentication required</td><td>Missing or invalid access token (<code>unauthorized</code>), or a token too weak or too old for a sensitive action (<code>step-up-required</code>, RFC 9470). Always carries <code>WWW-Authenticate</code> (RFC 9110 §15.5.2, RFC 6750 §3); for step-up it has <code>error="insufficient_user_authentication"</code> with <code>acr_values</code> and <code>max_age</code>.</td></tr>
 <tr><td><span class="code-st st-4">403</span></td><td><code>https://api.example.com/problems/forbidden-action</code></td><td>Action not permitted for your role</td><td>The caller's role may not perform this action (<code>forbidden-action</code>).</td></tr>
 <tr><td><span class="code-st st-4">404</span></td><td><code>https://api.example.com/problems/not-found</code></td><td>Application not found</td><td>No such application, or it belongs to another customer.</td></tr>
 <tr><td><span class="code-st st-4">409</span></td><td><code>https://api.example.com/problems/action-not-allowed</code></td><td>Action not allowed in current status</td><td><code>action-not-allowed</code>: the action is not allowed in the current status (e.g. skipping a step). <code>idempotency-request-in-progress</code>: a request with the same <code>Idempotency-Key</code> is still being processed (Idempotency-Key draft §2.6); retry later with the same key.</td></tr>
@@ -747,7 +1153,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td><span class="code-st st-4">412</span></td><td><code>https://api.example.com/problems/precondition-failed</code></td><td>Application was changed</td><td><code>If-Match</code> does not match the current version. Re-read the application and retry.</td></tr>
 <tr><td><span class="code-st st-4">422</span></td><td><code>https://api.example.com/problems/idempotency-key-reused</code></td><td>Idempotency-Key reused with a different request</td><td>The <code>Idempotency-Key</code> was already used with a different request body.</td></tr>
 <tr><td><span class="code-st st-4">428</span></td><td><code>https://api.example.com/problems/precondition-required</code></td><td>If-Match required</td><td><code>If-Match</code> header is missing.</td></tr>
-<tr><td><span class="code-st st-5">503</span></td><td><code>https://api.example.com/problems/dependency-unavailable</code></td><td>Verification service unavailable</td><td>The risk engine or DOPA did not answer. Nothing changed. Retry after <code>Retry-After</code> seconds with the same <code>Idempotency-Key</code> and <code>If-Match</code>.</td></tr>
+<tr><td><span class="code-st st-5">503</span></td><td><code>https://api.example.com/problems/dependency-unavailable</code></td><td>Verification service unavailable</td><td>The risk engine or DOPA did not answer within its time budget, or its circuit breaker is open. Nothing changed and no DOPA attempt was counted. This response is not stored under the <code>Idempotency-Key</code>: retry after <code>Retry-After</code> seconds with the same key and <code>If-Match</code>.</td></tr>
 </tbody></table></div>
 <h3>Field ของ problem</h3>
 <div class="tbl"><table>
@@ -761,7 +1167,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 <tr><td><code>errors</code></td><td>array of object</td><td></td><td>Field errors for <code>invalid-payload</code>.</td></tr>
 <tr><td><code>errors[].pointer</code><span class="req">required</span></td><td>string</td><td></td><td>JSON Pointer into the request body, e.g. <code>/data/citizenId</code>.</td></tr>
 <tr><td><code>errors[].detail</code><span class="req">required</span></td><td>string</td><td></td><td></td></tr>
-<tr><td><code>currentStatus</code></td><td>string: <code>DRAFT</code>, <code>RISK_CHECKED</code>, <code>MARKET_CONDUCT_ACCEPTED</code>, <code>PDPA_CONSENT_ACCEPTED</code>, <code>DOPA_VERIFIED</code>, <code>CONFIRMED</code>, <code>REJECTED</code>, <code>CANCELLED</code></td><td></td><td></td></tr>
+<tr><td><code>currentStatus</code></td><td>string: <code>DRAFT</code>, <code>RISK_CHECKED</code>, <code>MARKET_CONDUCT_ACCEPTED</code>, <code>PDPA_CONSENT_ACCEPTED</code>, <code>DOPA_VERIFIED</code>, <code>CONFIRMED</code>, <code>REJECTED</code>, <code>CANCELLED</code>, <code>EXPIRED</code></td><td></td><td></td></tr>
 <tr><td><code>allowedActions</code></td><td>array of ActionName</td><td></td><td>For <code>action-not-allowed</code>.</td></tr>
 </tbody></table></div>
 <h3>ตัวอย่าง</h3>
@@ -831,10 +1237,10 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; }
 </section>
 <section id="assumptions">
 <div class="sec-head"><span class="step">07 · ข้อสันนิษฐาน</span><h2>ข้อสันนิษฐานที่ต้องคอนเฟิร์มกับธุรกิจ</h2></div>
-<ul><li><b>"papa"</b> in the requirement is read as <b>PDPA consent</b> (Personal Data Protection Act).</li><li><b>"Check DOPA"</b> is the online ID card check with the Department of Provincial Administration (citizen ID, laser code, Thai name, date of birth).</li><li><b>Risk level</b> is computed by the bank's risk engine from the customer profile; the client sends no answers. <code>HIGH</code> ends the application as <code>REJECTED</code>. If high-risk customers should go to a branch instead, add a <code>REFERRED</code> status.</li><li><b>DOPA mismatch</b> is a business result, not an error: the call returns 200, the status stays and <code>attemptsRemaining</code> drops. After 3 mismatches the application becomes <code>REJECTED</code>.</li><li><b>Risk and DOPA are called synchronously</b> inside the action. If the external system is down the API returns 503 with <code>Retry-After</code> and changes nothing; the client retries with the <b>same</b> <code>Idempotency-Key</code> and <code>If-Match</code>.</li><li>Only the customer who created the application (role <code>CUSTOMER</code>) can see or act on it; other customers get 404.</li></ul>
+<ul><li><b>"papa"</b> in the requirement is read as <b>PDPA consent</b> (Personal Data Protection Act).</li><li><b>"Check DOPA"</b> is the online ID card check with the Department of Provincial Administration (citizen ID, laser code, Thai name, date of birth).</li><li><b>Risk level</b> is computed by the bank's risk engine from the customer profile; the client sends no answers. <code>HIGH</code> ends the application as <code>REJECTED</code>. If high-risk customers should go to a branch instead, add a <code>REFERRED</code> status.</li><li><b>DOPA mismatch</b> is a business result, not an error: the call returns 200, the status stays and <code>attemptsRemaining</code> drops. After 3 mismatches the application becomes <code>REJECTED</code>.</li><li><b>Risk and DOPA are called synchronously</b> inside the action, within the time budget in "Retries and external checks". If DOPA is often slower than 5 s, switch <code>VERIFY_DOPA</code> to 202 Accepted with a <code>VERIFYING_DOPA</code> status instead.</li><li><b>Expiry after 30 days</b> is a placeholder; the real period comes from the product owner and how long a risk result and DOPA check may be relied on.</li><li>Only the customer who created the application (role <code>CUSTOMER</code>) can see or act on it; other customers get 404.</li></ul>
 <div class="callout"><span class="lbl">ยังไม่ได้ยืนยันกับตัวบทกฎหมาย</span></div>
 <p>The official Thai texts could not be retrieved while writing this spec (Royal Gazette, AMLO and DOPA sites refused automated access). Confirm these with compliance before go-live:</p>
-<ul><li><b>PDPA (พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562):</b> processing needed to issue the card may rest on the contract basis rather than on consent. If so, step 3 should record acknowledgement of the privacy notice plus optional consents only, and <code>CARD_ISSUANCE</code> should not be a consent purpose.</li><li><b>AML/CDD (กฎกระทรวงการตรวจสอบเพื่อทราบข้อเท็จจริงเกี่ยวกับลูกค้า พ.ศ. 2563):</b> whether a <code>HIGH</code> risk customer must be refused, or instead go through enhanced due diligence (a <code>REFERRED</code> status).</li><li><b>BoT market conduct</b> (ประกาศการบริหารจัดการด้านการให้บริการแก่ลูกค้าอย่างเป็นธรรม): which document must be shown and what evidence of acceptance must be kept.</li><li><b>DOPA check:</b> the exact input fields, the date format (Buddhist Era or Gregorian) and the laser code format. A news report of the DOPA registration bureau lists citizen ID, first name, last name, date of birth and laser ID, and says the result is only "normal" or "abnormal".</li></ul>
+<ul><li><b>PDPA (พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562):</b> processing needed to issue the card may rest on the contract basis rather than on consent. If so, step 3 should record acknowledgement of the privacy notice plus optional consents only, and <code>CARD_ISSUANCE</code> should not be a consent purpose.</li><li><b>AML/CDD (กฎกระทรวงการตรวจสอบเพื่อทราบข้อเท็จจริงเกี่ยวกับลูกค้า พ.ศ. 2563):</b> whether a <code>HIGH</code> risk customer must be refused, or instead go through enhanced due diligence (a <code>REFERRED</code> status).</li><li><b>BoT market conduct</b> (ประกาศการบริหารจัดการด้านการให้บริการแก่ลูกค้าอย่างเป็นธรรม): which document must be shown and what evidence of acceptance must be kept. The spec already keeps the document digest, version, time, channel, customer and request for each acceptance (<code>StepEvidence</code>); confirm whether more is required (e.g. device or IP) and for how long.</li><li><b>DOPA check:</b> the exact input fields, the date format (Buddhist Era or Gregorian) and the laser code format. A news report of the DOPA registration bureau lists citizen ID, first name, last name, date of birth and laser ID, and says the result is only "normal" or "abnormal". Also confirm whether DOPA returns a transaction reference (<code>steps.dopa.referenceId</code>).</li></ul>
 </section>
 
 <footer class="small muted">สร้างจาก <code>specs/debit-card-application.openapi.yaml</code> (source of truth ถ้าไม่ตรงกันให้เชื่อไฟล์ YAML) · design อ้างอิง <code>reports/Option B action ใน body บน Spring Boot.md</code></footer>

@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debit card design loop</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column. Score matrix → trend → iterations (newest first) → rubric. */
+:root {
+  --bg: #F3F6F7; --surface: #FFFFFF; --ink: #14212A; --muted: #566670;
+  --line: #D6DFE3; --line-strong: #B5C4CA;
+  --accent: #0E6A80; --accent-ink: #FFFFFF; --accent-soft: #DFEEF1;
+  --up: #1C7A43; --up-soft: #E1F2E7; --down: #B3372F; --down-soft: #F7E4E2; --unk: #8A5F0E; --unk-soft: #F5EBD6;
+  --code-bg: #EAF0F2;
+  --font-display: "Bai Jamjuree", "IBM Plex Sans Thai", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans Thai", "Noto Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E151A; --surface: #15212A; --ink: #E2EAEE; --muted: #93A4AE; --line: #263540; --line-strong: #37505D;
+    --accent: #5DBFD6; --accent-ink: #06222A; --accent-soft: #12303A;
+    --up: #5DCB8C; --up-soft: #12301E; --down: #F2867C; --down-soft: #3B1D1A; --unk: #E3B65C; --unk-soft: #342813;
+    --code-bg: #101A21; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E151A; --surface: #15212A; --ink: #E2EAEE; --muted: #93A4AE; --line: #263540; --line-strong: #37505D;
+  --accent: #5DBFD6; --accent-ink: #06222A; --accent-soft: #12303A;
+  --up: #5DCB8C; --up-soft: #12301E; --down: #F2867C; --down-soft: #3B1D1A; --unk: #E3B65C; --unk-soft: #342813;
+  --code-bg: #101A21; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.75; }
+.wrap {
+  max-width: 940px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 72px;
+  display: grid; gap: 56px;
+}
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.25; }
+h1 { font-size: clamp(2rem, 1.35rem + 2.6vw, 2.9rem); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; font-weight: 600; }
+h3 { font-size: 1.1rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+:not(pre) > code { background: var(--code-bg); padding: 0.05em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
+section { display: grid; gap: 18px; min-width: 0; scroll-margin-top: 16px; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.sec-head { display: grid; gap: 6px; }
+.sec-head .step { font-family: var(--font-mono); font-size: 0.8rem; color: var(--accent); letter-spacing: 0.05em; }
+.muted { color: var(--muted); }
+.small { font-size: 0.9rem; }
+
+header { display: grid; gap: 18px; }
+.lede { font-size: 1.15rem; max-width: 64ch; }
+.stamp { display: flex; flex-wrap: wrap; gap: 8px; }
+.stamp span { font-size: 0.82rem; border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.92rem; padding-top: 6px; border-top: 1px solid var(--line); }
+.toc a { text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+
+.triage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.triage > div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.triage h3 { display: flex; align-items: center; gap: 8px; }
+.triage ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.95rem; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.do { background: var(--accent); }
+.dot.warn { background: var(--unk); }
+.dot.no { background: var(--down); }
+
+.tag { display: inline-block; font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 0 8px; vertical-align: 0.12em; white-space: nowrap; border: 1px solid transparent; }
+.t-off { background: var(--up-soft); color: var(--up); }
+.t-blog { background: var(--unk-soft); color: var(--unk); }
+.t-inf { border-color: var(--line-strong); color: var(--muted); }
+
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; font-size: 0.82rem; color: var(--muted); background: var(--bg); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+tr.hl td { background: var(--accent-soft); }
+td .sub { display: block; font-size: 0.82rem; color: var(--muted); }
+
+.callout { border-left: 3px solid var(--unk); background: var(--unk-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; display: grid; gap: 6px; }
+.callout.fix { border-left-color: var(--accent); background: var(--accent-soft); }
+.callout.bad { border-left-color: var(--down); background: var(--down-soft); }
+
+pre { margin: 0; background: var(--code-bg); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; }
+pre .c { color: var(--muted); }
+
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.card .kind { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.card ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.95rem; }
+.big { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; }
+
+
+.steps { margin: 0; padding-left: 1.4em; display: grid; gap: 10px; }
+.steps li::marker { font-family: var(--font-mono); color: var(--accent); }
+.sources { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: 0.92rem; }
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.cols > div { min-width: 0; display: grid; gap: 8px; align-content: start; }
+
+@media (max-width: 760px) {
+  .triage, .cols, .pair { grid-template-columns: minmax(0, 1fr); }
+  .inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) { .inputs { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+section > p { max-width: 74ch; }
+td code { overflow-wrap: anywhere; }
+.matrix table { min-width: 560px; }
+.matrix td.s { text-align: center; font-family: var(--font-mono); font-weight: 600; width: 64px; }
+.s1 { background: var(--down-soft); color: var(--down); }
+.s2 { background: var(--down-soft); color: var(--down); }
+.s3 { background: var(--unk-soft); color: var(--unk); }
+.s4 { background: var(--up-soft); color: var(--up); }
+.s5 { background: var(--up); color: var(--bg); }
+.delta { font-size: 0.72rem; display: block; font-weight: 500; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kpis > div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 2px; min-width: 0; }
+.kpis .k { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
+.kpis .v { font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; }
+@media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.iter { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; background: var(--surface); display: grid; gap: 10px; min-width: 0; }
+.iter h3 { margin: 0; }
+.iter .lbl { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
+.trend svg { width: 100%; height: auto; display: block; }
+.trend .axis { stroke: var(--line); }
+.trend .line { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.trend .dot { fill: var(--accent); }
+.trend text { fill: var(--muted); font-family: var(--font-mono); font-size: 11px; }
+footer { border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">Design loop · Debit card application API · Option B</div>
+  <h1>Design loop: debit card application API</h1>
+  <p class="lede">ปรับ design ของ <code>specs/debit-card-application.openapi.yaml</code> ทีละรอบ แต่ละรอบเลือกเกณฑ์ที่คะแนนต่ำสุด แก้หนึ่งจุด แล้วตรวจด้วย <code>validate_spec.py</code> ตอนนี้เกณฑ์ที่ต่ำสุดคือ <b>Standards conformance</b>, <b>Client ergonomics</b>, <b>Consistency and naming</b>, <b>Security and PII minimisation</b>, <b>Resilience</b>, <b>Regulatory traceability and evidence</b>, <b>Evolvability</b>, <b>Examples and testability</b> (5/5)</p>
+  <div class="kpis">
+  <div><span class="k">Iterations</span><span class="v">13</span></div>
+  <div><span class="k">Total score</span><span class="v">40/40</span></div>
+  <div><span class="k">From baseline</span><span class="v">+14</span></div>
+  <div><span class="k">Loop</span><span class="v">หยุดแล้ว</span></div>
+</div>
+  <nav class="toc" aria-label="สารบัญ">
+    <a href="#scores">คะแนน</a>
+    <a href="#iterations">แต่ละรอบ</a>
+    <a href="#rubric">เกณฑ์</a>
+    <a href="#final">สรุปสุดท้าย</a>
+  </nav>
+</header>
+
+<section id="scores">
+<div class="sec-head"><span class="step">01 · คะแนน</span><h2>คะแนนแต่ละเกณฑ์ต่อรอบ</h2></div>
+<p>ช่องที่ไม่มีคะแนนในรอบนั้นใช้คะแนนล่าสุดก่อนหน้า ตัวเลขเล็กคือส่วนต่างจากรอบก่อน คะแนนเป็นการประเมินของ loop เอง ไม่ใช่ผลวัด</p>
+<div class="tbl matrix"><table><thead><tr><th>Criterion</th><th>Baseline</th><th>It. 1</th><th>It. 2</th><th>It. 3</th><th>It. 4</th><th>It. 5</th><th>It. 6</th><th>It. 7</th><th>It. 8</th><th>It. 9</th><th>It. 10</th><th>It. 11</th><th>It. 12</th><th>It. 13</th></tr></thead><tbody><tr><td>Standards conformance</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td></tr><tr><td>Client ergonomics</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s4">4<span class="delta">+1</span></td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td></tr><tr><td>Consistency and naming</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td></tr><tr><td>Security and PII minimisation</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s4">4<span class="delta">+1</span></td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td><td class="s s5">5</td></tr><tr><td>Resilience</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s4">4<span class="delta">+1</span></td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td></tr><tr><td>Regulatory traceability and evidence</td><td class="s s2">2</td><td class="s s4">4<span class="delta">+2</span></td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td></tr><tr><td>Evolvability</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s3">3</td><td class="s s4">4<span class="delta">+1</span></td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td><td class="s s5">5</td><td class="s s5">5</td></tr><tr><td>Examples and testability</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s4">4</td><td class="s s5">5<span class="delta">+1</span></td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td><td class="s s5">5</td></tr></tbody></table></div>
+<h3>คะแนนรวม (เต็ม 40)</h3>
+<div class="trend"><svg viewBox="0 0 640 200" role="img" aria-label="Total score per iteration, out of 40"><line class="axis" x1="34" y1="166" x2="606" y2="166"/><line class="axis" x1="34" y1="34" x2="606" y2="34" stroke-dasharray="4 4"/><text x="28" y="38" text-anchor="end">40</text><text x="28" y="170" text-anchor="end">8</text><polyline class="line" points="34.0,91.8 78.0,83.5 122.0,79.4 166.0,75.2 210.0,71.1 254.0,67.0 298.0,62.9 342.0,58.8 386.0,54.6 430.0,50.5 474.0,46.4 518.0,42.2 562.0,38.1 606.0,34.0"/><text x="34.0" y="190" text-anchor="middle">B</text><circle class="dot" cx="34.0" cy="91.8" r="4"/><text x="34.0" y="81.8" text-anchor="middle">26</text><text x="78.0" y="190" text-anchor="middle">1</text><circle class="dot" cx="78.0" cy="83.5" r="4"/><text x="78.0" y="73.5" text-anchor="middle">28</text><text x="122.0" y="190" text-anchor="middle">2</text><circle class="dot" cx="122.0" cy="79.4" r="4"/><text x="122.0" y="69.4" text-anchor="middle">29</text><text x="166.0" y="190" text-anchor="middle">3</text><circle class="dot" cx="166.0" cy="75.2" r="4"/><text x="166.0" y="65.2" text-anchor="middle">30</text><text x="210.0" y="190" text-anchor="middle">4</text><circle class="dot" cx="210.0" cy="71.1" r="4"/><text x="210.0" y="61.1" text-anchor="middle">31</text><text x="254.0" y="190" text-anchor="middle">5</text><circle class="dot" cx="254.0" cy="67.0" r="4"/><text x="254.0" y="57.0" text-anchor="middle">32</text><text x="298.0" y="190" text-anchor="middle">6</text><circle class="dot" cx="298.0" cy="62.9" r="4"/><text x="298.0" y="52.9" text-anchor="middle">33</text><text x="342.0" y="190" text-anchor="middle">7</text><circle class="dot" cx="342.0" cy="58.8" r="4"/><text x="342.0" y="48.8" text-anchor="middle">34</text><text x="386.0" y="190" text-anchor="middle">8</text><circle class="dot" cx="386.0" cy="54.6" r="4"/><text x="386.0" y="44.6" text-anchor="middle">35</text><text x="430.0" y="190" text-anchor="middle">9</text><circle class="dot" cx="430.0" cy="50.5" r="4"/><text x="430.0" y="40.5" text-anchor="middle">36</text><text x="474.0" y="190" text-anchor="middle">10</text><circle class="dot" cx="474.0" cy="46.4" r="4"/><text x="474.0" y="36.4" text-anchor="middle">37</text><text x="518.0" y="190" text-anchor="middle">11</text><circle class="dot" cx="518.0" cy="42.2" r="4"/><text x="518.0" y="32.2" text-anchor="middle">38</text><text x="562.0" y="190" text-anchor="middle">12</text><circle class="dot" cx="562.0" cy="38.1" r="4"/><text x="562.0" y="28.1" text-anchor="middle">39</text><text x="606.0" y="190" text-anchor="middle">13</text><circle class="dot" cx="606.0" cy="34.0" r="4"/><text x="606.0" y="24.0" text-anchor="middle">40</text></svg></div>
+</section>
+
+<section id="iterations">
+<div class="sec-head"><span class="step">02 · แต่ละรอบ</span><h2>แต่ละรอบ (ใหม่สุดก่อน)</h2></div>
+<div class="iter"><h3>Iteration 13 (spec v0.15.0): standards conformance 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><b>New "Problem types" catalog</b> in <code>info.description</code>, covering all 14 error <code>type</code>s. Each row gives type, status, title, when it happens and what the client does. This is the definition RFC 9457 §4 asks for and the content each type URI must resolve to.</li><li><b>Spec text states the URI rules:</b> type URIs are absolute (RFC 9457 §3.1.1 RECOMMENDED) and must resolve to HTML documentation (§4 SHOULD). The host <code>api.example.com</code> is marked as a placeholder to publish before go-live.</li><li><b>All citations added from prior knowledge in iterations 3–12 were checked against the RFC texts on rfc-editor.org,</b> and every section number held:</li><li>RFC 9470 §3</li><li>RFC 9530 §3</li><li>RFC 9745 §2 and §3 (published March 2025)</li><li>RFC 8594 §3</li><li>RFC 8246 §2</li><li>RFC 9111 §5.2.2.1/.5/.9</li><li>RFC 9457 §3.1.1, §4 and §4.2</li><li><b>The HTML renders the catalog</b> (14 rows, no overflow).</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>the criterion's 5 is "every HTTP, error and idempotency rule traced to an RFC or draft section". Two things kept it at 4. The error types had no definition a type URI could resolve to. Half of the newer citations had never been checked against the source text. Both are now done.</p>
+<p><b>Sources (all fetched this iteration):</b></p>
+<ul><li>RFC 9457 <a href="https://www.rfc-editor.org/rfc/rfc9457.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9457.html</a> [Official]</li><li>RFC 9470 <a href="https://www.rfc-editor.org/rfc/rfc9470.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9470.html</a> [Official]</li><li>RFC 9530 <a href="https://www.rfc-editor.org/rfc/rfc9530.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9530.html</a> [Official]</li><li>RFC 9745 <a href="https://www.rfc-editor.org/rfc/rfc9745.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9745.html</a> [Official]</li><li>RFC 8594 <a href="https://www.rfc-editor.org/rfc/rfc8594.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8594.html</a> [Official; Informational]</li><li>RFC 8246 <a href="https://www.rfc-editor.org/rfc/rfc8246.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8246.html</a> [Official]</li><li>RFC 9111 <a href="https://www.rfc-editor.org/rfc/rfc9111.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9111.html</a> [Official]</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>395 checks pass (was 366). New checks:</p>
+<ul><li>every problem type used anywhere in the spec is in the catalog, with the same status</li><li>the catalog lists no unused type</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 12 (spec v0.14.0): security and PII minimisation 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><b>Step-up authentication</b> (RFC 9470) for the two sensitive actions: <code>VERIFY_DOPA</code> sends ID card data, and <code>CONFIRM</code> commits the application.</li><li><b>Token requirement:</b> a multi-factor login (<code>acr</code> = <code>urn:bank:acr:mfa</code>) within the last 300 s (<code>auth_time</code>).</li><li><b>Otherwise:</b> 401 <code>step-up-required</code> with <code>WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="urn:bank:acr:mfa", max_age=300</code>.</li><li><b>Retry:</b> the client re-authenticates and resends with the same <code>Idempotency-Key</code>. Nothing was stored, because step-up is checked before idempotency.</li><li><b><code>allowedActions[].stepUp</code></b> (new schema <code>StepUp</code>: <code>acrValues</code>, <code>maxAge</code>) tells the client in advance, so it can step up before the call instead of after a 401.</li><li><b>Updated around it:</b></li><li>the check order (step-up comes after the action is known, before role)</li><li>the <code>bearerAuth</code> description (reads <code>acr</code> and <code>auth_time</code>)</li><li>the <code>WWW-Authenticate</code> header</li><li>the <code>Unauthorized</code> response, with a second example</li><li>the standards table</li><li>the Arazzo flows note (the runner needs an MFA token)</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>a stolen or long-lived session token could complete the application and send ID card data without the customer present. Step-up binds the two actions that matter to a fresh, strong login. RFC 9470 gives a standard challenge that OAuth clients and identity providers already understand.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>RFC 9470 OAuth 2.0 Step Up Authentication Challenge Protocol (<a href="https://www.rfc-editor.org/rfc/rfc9470.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9470.html</a>) [Official, from prior knowledge; not fetched this iteration]</li><li><code>acr</code> and <code>auth_time</code> claims: OpenID Connect Core 1.0 §2 (<a href="https://openid.net/specs/openid-connect-core-1_0.html" target="_blank" rel="noopener">https://openid.net/specs/openid-connect-core-1_0.html</a>) [Official, from prior knowledge]</li><li>Whether Thai regulation requires MFA for this transaction: [Unverified]. <code>urn:bank:acr:mfa</code> and 300 s are placeholders for the bank's identity provider.</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>366 checks pass (was 347). New checks:</p>
+<ul><li>in every example, exactly the sensitive actions carry a <code>stepUp</code> hint</li><li>401 documents <code>step-up-required</code></li><li><code>WWW-Authenticate</code> documents the RFC 9470 challenge</li><li>the check order includes step-up</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 11 (spec v0.13.0): evolvability 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><b>New header components <code>Deprecation</code> (RFC 9745 Structured Field Date), <code>Sunset</code> (RFC 8594 HTTP-date) and <code>DeprecationLink</code> (<code>rel="deprecation"</code>).</b> They are declared on all four 2xx responses (create, read, actions, document) and are present only once <code>/v1</code> is deprecated. Generated clients can now read them, rather than the policy living only in prose.</li><li><b>Worked example in "Compatibility and versioning":</b> the exact three headers a client would see (<code>Deprecation: @1814400000</code>, <code>Sunset: Sat, 01 Jul 2028 00:00:00 GMT</code>, the link), and advice to alert on the first <code>Deprecation</code> seen.</li><li><b>Concrete generator settings for unknown enum values:</b> openapi-generator <code>enumUnknownDefaultCase=true</code>, or Jackson <code>READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE</code> with <code>@JsonEnumDefaultValue</code>. This covers generators that ignore <code>x-extensible-enum</code>.</li><li><b>The HTML generator now renders fenced code blocks</b> in descriptions.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>both gaps noted at iteration 5 are closed. The deprecation policy had no machine-readable form or worked example. The <code>x-extensible-enum</code> hint is ignored by most generators, so the spec now names the switch that actually makes them tolerate new values.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>RFC 9745 The Deprecation HTTP Response Header Field (<a href="https://www.rfc-editor.org/rfc/rfc9745.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9745.html</a>) [Official, from prior knowledge; not fetched this iteration]</li><li>RFC 8594 The Sunset HTTP Header Field (<a href="https://www.rfc-editor.org/rfc/rfc8594.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8594.html</a>) [Official, from prior knowledge]</li><li>openapi-generator <code>enumUnknownDefaultCase</code> option (<a href="https://openapi-generator.tech/docs/generators/java/" target="_blank" rel="noopener">https://openapi-generator.tech/docs/generators/java/</a>) [Reliable, from prior knowledge]</li><li>Jackson <code>DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE</code> and <code>@JsonEnumDefaultValue</code> [Reliable, from prior knowledge]</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>347 checks pass (was 332). New checks:</p>
+<ul><li>every 2xx response declares the three headers</li><li><code>Deprecation</code> example is a Structured Field Date</li><li><code>Sunset</code> is at least 12 months after <code>Deprecation</code>, computed from the examples</li><li>the policy text shows the same values</li><li>the generator setting is documented</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 10 (spec v0.12.0): client ergonomics 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><b>New operation <code>GET /documents/{documentId}/{documentVersion}</code></b> (<code>getCustomerDocument</code>, tag "Customer documents"). It is the target of <code>allowedActions[].document.href</code>, which iteration 2 left pointing at a service this spec did not define.</li><li><b>The <code>200</code> returns the document as <code>text/html</code>.</b> Its headers:</li><li><b><code>Repr-Digest: sha-256=:…:</code></b> (RFC 9530): the client can check the bytes against <code>document.sha256</code> before display.</li><li><b>Strong <code>ETag</code>.</b></li><li><b><code>Cache-Control: public, max-age=31536000, immutable</code></b> (RFC 8246): a document version never changes and holds no personal data, unlike application responses, which stay <code>no-store</code>.</li><li><code>DocumentRef.href</code> now names this operation, and the standards table gains RFC 9530 and RFC 8246.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>a client could learn which document to show (iteration 2) but not how to fetch it from this API, so it had to know a second, unspecified service. Now one spec covers the whole journey. The digest header lets a client detect a wrong or stale copy before the customer accepts it, instead of finding out from a 400 afterwards.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li><code>Repr-Digest</code>: RFC 9530 Digest Fields (<a href="https://www.rfc-editor.org/rfc/rfc9530.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9530.html</a>) [Official, from prior knowledge; not fetched this iteration]</li><li><code>immutable</code>: RFC 8246 (<a href="https://www.rfc-editor.org/rfc/rfc8246.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8246.html</a>) [Official, from prior knowledge; not fetched this iteration]</li><li><code>max-age</code>: RFC 9111 §5.2.2.1 [Official, from prior knowledge]</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>332 checks pass (was 324). New checks:</p>
+<ul><li>the document endpoint exists and returns <code>Repr-Digest</code></li><li>the <code>Repr-Digest</code> example is the base64 form of the hex digest in <code>ETag</code> (computed, not copied)</li><li>every advertised document <code>href</code> matches the endpoint path</li></ul>
+<p>The HTML renders 4 operations with no horizontal overflow.</p></div>
+</div>
+<div class="iter"><h3>Iteration 9 (spec v0.11.0): resilience 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><b>New final status <code>EXPIRED</code>, set by the server.</b> It is added to the flow table as "Expire (server, no action)".</li><li><b><code>expiresAt</code> on every non-final application:</b> 30 days after <code>createdAt</code>. It is fixed and does not move when a step completes.</li><li><b>Rule added to "Retries and external checks":</b> at <code>expiresAt</code> the server moves the application to <code>EXPIRED</code>, which is final and offers no actions. In Camunda this is a timer boundary event on the waiting task. An action after expiry gets 409 <code>action-not-allowed</code> with <code>currentStatus: EXPIRED</code>.</li><li><b>New example <code>ExpiredApplication</code></b> (abandoned after step 2) on <code>GET</code>. The five open examples now carry <code>expiresAt</code>.</li><li><b>New assumption:</b> 30 days is a placeholder for the product owner.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>the rubric's 5 for resilience includes "no stuck states". An application that a customer abandoned halfway stayed open forever, with an old risk result and old document acceptances still counting, and the Camunda process instance waiting forever. A fixed expiry closes every path. Because the date does not move, a stale risk check cannot be kept alive by completing a later step.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>Timer boundary events: Camunda 8 / BPMN 2.0 (<a href="https://docs.camunda.io/docs/components/modeler/bpmn/timer-events/" target="_blank" rel="noopener">https://docs.camunda.io/docs/components/modeler/bpmn/timer-events/</a>) [Official, from prior knowledge; not fetched this iteration]</li><li>Adding <code>EXPIRED</code> is additive because <code>ApplicationStatus</code> is <code>x-extensible-enum</code> (iteration 5).</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>324 checks pass (was 296). New checks:</p>
+<ul><li>final statuses include <code>EXPIRED</code></li><li>every final example offers no actions and has no <code>expiresAt</code></li><li>every open example has <code>expiresAt</code> later than <code>updatedAt</code> and offers <code>CANCEL</code></li><li>the expiry rule is stated</li></ul></div>
+<div><span class="lbl">หมายเหตุคะแนน</span><ul><li>Resilience: 5 (timeouts and the 30-day expiry are placeholders to tune, not design gaps)</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 8 (spec v0.10.0): regulatory traceability 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><b><code>AcceptanceEvidence</code> → <code>StepEvidence</code> (<code>channel</code>, <code>actor</code>, <code>requestId</code>), now required on every step result</b>, not only the two acceptances: risk check, market conduct, PDPA consent, DOPA and confirmation. <code>requestId</code> is the <code>Idempotency-Key</code> of the request that produced the result, which the access logs also keep (iteration 3), so a result links to its HTTP call.</li><li><b>Each step result keeps its own <code>…At</code> time.</b> Acceptance time moved out of the evidence object to <code>marketConduct.acceptedAt</code> and <code>pdpaConsent.acceptedAt</code>, matching <code>checkedAt</code> and <code>confirmedAt</code>.</li><li><b><code>riskCheck.ruleSetVersion</code></b> (required) records which risk rules or model produced the level, so a rejection can be explained later.</li><li><b><code>dopa.referenceId</code></b> (optional) holds DOPA's transaction reference. Whether DOPA returns one is [Unverified] and is added to the regulatory points.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>iteration 1 made acceptances provable, but the risk decision, the DOPA check and the final confirmation had only a timestamp. They did not record who triggered them, through which channel, which call, or which risk rules decided. Those are the records most likely to be asked for in a complaint or an audit ("why was I rejected?"). Every step now answers who, what, when, where, through which request and, for the risk check, under which rules.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>Need to explain risk-based decisions and keep CDD records: AML/CDD ministerial regulation [Unverified]; text not reachable (see the spec's regulatory points).</li><li>The record design itself: [Inference].</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>296 checks pass (was 266). New checks:</p>
+<ul><li>every step result requires <code>evidence</code> and its own <code>…At</code></li><li><code>StepEvidence</code> holds exactly <code>channel</code>, <code>actor</code> and <code>requestId</code></li><li>the risk result requires <code>ruleSetVersion</code></li><li>every step in every response example carries <code>evidence.requestId</code></li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 7 (spec v0.9.0): examples and testability 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li>New file <code>specs/debit-card-application.arazzo.yaml</code> (Arazzo 1.0.1) with two runnable workflows:</li><li><b><code>applyHappyPath</code>:</b> create → all five steps → <code>CONFIRMED</code>. Each step chains <code>ETag</code> → <code>If-Match</code> and sends a unique quoted <code>Idempotency-Key</code> built from <code>runId</code>. Document values come from <code>allowedActions[0].document</code> of the previous response, not hard-coded. The run ends with <code>completedSteps == totalSteps</code>.</li><li><b><code>guardRails</code>:</b> same key replayed (expects <code>Idempotent-Replayed: true</code>), stale <code>ETag</code> → 412, skipped step → 409 <code>action-not-allowed</code>, then <code>CANCEL</code> → <code>CANCELLED</code>.</li><li>New spec section "Executable flows", and an Arazzo row in the standards table.</li><li><b>Validator cross-checks the flows against the spec:</b></li><li>operationIds exist and required parameters are sent</li><li>every <code>Idempotency-Key</code> is quoted</li><li>expected status codes are documented</li><li>each payload has exactly the action's required fields</li><li>expected statuses follow the action → status mapping</li><li>the happy path covers every step in order</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>examples showed each response on its own, but nothing showed or checked the flow as a sequence: ETag chaining, carrying document values forward, or the guard-rail behaviours. Arazzo is the OpenAPI Initiative's standard for multi-step API workflows, so a runner can execute these against a test environment, and the validator keeps them in sync with the spec.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>Arazzo Specification 1.0.1, OpenAPI Initiative (<a href="https://spec.openapis.org/arazzo/v1.0.1.html" target="_blank" rel="noopener">https://spec.openapis.org/arazzo/v1.0.1.html</a>) [Official, from prior knowledge; not fetched this iteration]</li><li>The flows are checked statically only; they have not been run against a server [Open].</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>266 checks pass (was 187).</p></div>
+</div>
+<div class="iter"><h3>Iteration 6 (spec v0.8.0): consistency and naming 4 → 5</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><b>Unified document field names.</b> Both document steps now use the same three names in the request and in the step result: <code>documentId</code>, <code>documentVersion</code>, <code>documentDigest</code>.</li><li>Market conduct's <code>disclosureId</code>/<code>disclosureVersion</code> are renamed.</li><li>PDPA's <code>consentVersion</code> is renamed, and PDPA gains the <code>documentId</code> it lacked.</li><li>These are the same values as <code>allowedActions[].document</code> (<code>id</code>, <code>version</code>, <code>sha256</code>), now built from shared schemas <code>DocumentId</code> and <code>DocumentVersion</code>.</li><li><b>New section "Naming conventions":</b> a table of patterns for actions, statuses, step results, fields (<code>…At</code>, <code>…Masked</code>, <code>…Code</code>), document fields and problem types, plus the full action → status → step result mapping.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>the two document steps described the same idea with three different names (<code>disclosureId</code>, <code>disclosureVersion</code>, <code>consentVersion</code>), and PDPA had no document id at all. A client copying <code>allowedActions[].document</code> into <code>data</code> needed a different mapping per step. Now it is one rule. Renaming is allowed because the spec is still 0.x (semantic versioning: anything may change before 1.0.0).</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>Semantic versioning, major version zero: <a href="https://semver.org/#spec-item-4" target="_blank" rel="noopener">https://semver.org/#spec-item-4</a> [Reliable, from prior knowledge; not fetched this iteration]</li><li>Naming patterns: [Inference]; house conventions, no external standard.</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>187 checks pass (was 160). New and updated checks:</p>
+<ul><li>negative cases use the new names, and the old name <code>consentVersion</code> is rejected</li><li>both document requests and results use the three shared names</li><li>every action maps to an existing status and step result</li><li>problem types are kebab-case</li><li>every <code>date-time</code> field ends with <code>At</code></li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 5 (spec v0.7.0): evolvability 3 → 4</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li>New <code>info.description</code> section "Compatibility and versioning":</li><li><b>Additive changes inside <code>/v1</code> that clients must survive:</b> new response fields, new enum values, new steps and actions, and new problem types. For each one it says what a client should do (unknown status → follow <code>allowedActions</code>; unknown action → skip it).</li><li><b>Breaking changes go to <code>/v2</code>.</b> It lists what counts as breaking. <code>/v1</code> stays at least 12 months after <code>/v2</code> ships, with <code>Deprecation</code> (RFC 9745), <code>Sunset</code> (RFC 8594) and <code>Link rel="deprecation"</code>.</li><li><b>Document versioning:</b> semantic versioning of <code>info.version</code>.</li><li>Every enum a client reads in a response (7 of them) is marked <code>x-extensible-enum: true</code>. HTTP <code>method</code> stays closed.</li><li><code>progress.totalSteps</code> is no longer <code>const: 5</code> and <code>completedSteps</code> has no maximum of 5. Adding a step is now an additive change, not a breaking one.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>closed enums in responses are the most common way an additive change breaks generated clients. A Java client using Jackson fails to deserialise a status it has never seen. The <code>const: 5</code> from iteration 2 would also have made a sixth step a breaking change. The spec now says what may change and how clients must cope.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li><code>Deprecation</code> header: RFC 9745 (<a href="https://www.rfc-editor.org/rfc/rfc9745.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9745.html</a>); <code>Sunset</code> header: RFC 8594 (<a href="https://www.rfc-editor.org/rfc/rfc8594.html" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc8594.html</a>) [Official, from prior knowledge; not fetched this iteration]</li><li>Clients must ignore unknown problem members: RFC 9457 §3.2 [Official, read in the validation pass]</li><li><code>x-extensible-enum</code>: a vendor extension popularised by the Zalando RESTful API Guidelines, not an OpenAPI standard [Reliable convention, from prior knowledge]</li><li>12-month sunset window: [Assumption]; set by the bank's API governance.</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>160 checks pass (was 151). New checks:</p>
+<ul><li>every response enum except <code>method</code> is <code>x-extensible-enum</code></li><li><code>totalSteps</code> can grow</li><li>the compatibility policy is present</li></ul></div>
+<div><span class="lbl">หมายเหตุคะแนน</span><ul><li>Evolvability: 4 (no worked example of a deprecation response; `x-extensible-enum` is not understood by every generator)</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 4 (spec v0.6.0): resilience 3 → 4</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li>New <code>info.description</code> section "Retries and external checks":</li><li><b>Time budget:</b> risk engine 3 s, DOPA 5 s, server answers within 8 s, clients wait at least 10 s.</li><li><b>503 behaviour:</b> a 503 comes with <code>Retry-After</code>, changes nothing and does not count a DOPA attempt. It comes at once when the circuit breaker is open.</li><li><b>503 is not stored under the <code>Idempotency-Key</code>.</b> Only final outcomes are stored, so a retry with the same key runs the action again instead of replaying the 503 forever.</li><li><b>Lost response:</b> repeat the request with the same key. It is replayed if it finished, gets 409 if still running, or runs if it never started.</li><li><b>Client retry policy:</b> at most 3 retries, <code>Retry-After</code> or exponential backoff with jitter.</li><li><b>Why repeating is safe:</b> both external checks have no external side effect.</li><li><code>DependencyUnavailable</code> (503) states the rules above, documents <code>Retry-After</code> as delay-seconds and sends <code>Cache-Control: no-store</code>.</li><li>Assumption updated: if DOPA is often slower than 5 s, move <code>VERIFY_DOPA</code> to 202 Accepted with a <code>VERIFYING_DOPA</code> status.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>the spec said "retry with the same <code>Idempotency-Key</code>" after a 503 but never said whether the 503 was stored under that key. If it is, every retry replays the 503 and the customer is stuck. It also gave no timeout budget and did not say whether a failed DOPA call uses up one of the 3 attempts. Both gaps could leave an application stuck, or reject a customer because of an outage.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li><code>Retry-After</code> with 503, delay-seconds form: RFC 9110 §10.2.3 [Official, read in the validation pass]</li><li>Which responses an idempotency store keeps: the Idempotency-Key draft-09 leaves this to the resource. Storing only final outcomes is a design choice [Inference].</li><li>3 s / 5 s / 8 s budgets: placeholders to tune from DOPA and risk-engine SLAs [Assumption].</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>151 checks pass (was 145). New checks: actions 503 has <code>Retry-After</code>; 503 states it is not stored; the four retry rules are present in the description.</p></div>
+<div><span class="lbl">หมายเหตุคะแนน</span><ul><li>Resilience: 4 (timeouts are placeholders; the async 202 path is described but not specified)</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 3 (spec v0.5.0): security and PII minimisation 3 → 4</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li>New <code>info.description</code> section "Personal data handling":</li><li><code>VERIFY_DOPA</code> inputs are used for the DOPA call, then discarded. Only <code>result</code>, <code>citizenIdMasked</code> and <code>checkedAt</code> are kept.</li><li>Bodies of create and <code>/actions</code> are not logged, and problem details name fields, never values.</li><li>The idempotency store keeps the fingerprint and the response, never the raw request.</li><li>The six personal-data fields (<code>accountNumber</code>, <code>citizenId</code>, <code>laserCode</code>, <code>firstNameTh</code>, <code>lastNameTh</code>, <code>dateOfBirth</code>) are marked <code>x-pii: true</code> and <code>writeOnly: true</code>, so generated clients and docs treat them as input-only.</li><li>New header component <code>CacheControl</code> (<code>no-store</code>) on every 2xx response that carries application data: create 201, GET 200 and actions 200.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>the spec masked outputs but said nothing about storage, logs, caches or the idempotency store. Those are where personal data usually leaks: a replay cache or an access log holding citizen IDs and laser codes. Each rule is now stated and, where it can be checked from the spec, enforced by the validator.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li><code>no-store</code>: RFC 9111 §5.2.2.5 (<a href="https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5" target="_blank" rel="noopener">https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5</a>) [Official, from prior knowledge; not fetched this iteration]</li><li><code>writeOnly</code>: JSON Schema 2020-12 Validation §9.4 (<a href="https://json-schema.org/draft/2020-12/json-schema-validation#section-9.4" target="_blank" rel="noopener">https://json-schema.org/draft/2020-12/json-schema-validation#section-9.4</a>) [Official, from prior knowledge; not fetched this iteration]</li><li>Data minimisation as a PDPA duty: [Unverified]; Thai statute text was not reachable (see the spec's regulatory points).</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>145 checks pass (was 126). New checks:</p>
+<ul><li>every <code>x-pii</code> field is <code>writeOnly</code> (6 fields)</li><li>no response example contains a PII value used in a request example</li><li>every 2xx JSON response sends <code>Cache-Control</code></li></ul></div>
+<div><span class="lbl">หมายเหตุคะแนน</span><ul><li>Security and PII minimisation: 4 (retention periods and field-level encryption at rest not specified; need the bank's policy)</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 2 (spec v0.4.0): client ergonomics 3 → 4</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><code>AllowedAction</code> gains an optional <code>document</code> (new schema <code>DocumentRef</code>: <code>id</code>, <code>version</code>, <code>sha256</code>, <code>href</code>) on <code>ACCEPT_MARKET_CONDUCT</code> and <code>ACCEPT_PDPA_CONSENT</code>. The client displays the document at <code>href</code> and echoes <code>id</code>, <code>version</code> and <code>sha256</code> back in <code>data</code>.</li><li><code>DebitCardApplication</code> gains a required <code>progress</code> (<code>completedSteps</code>, <code>totalSteps: 5</code>), derived from <code>status</code>.</li><li>New example <code>MarketConductAcceptedApplication</code> (status after step 2), so every step now has a response example.</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>iteration 1 made <code>documentDigest</code> required, but the API gave the client no way to learn which document, version or digest to send; clients would have had to hard-code them and break on every document update. The response now tells the client exactly what the next step needs (the HATEOAS idea already used by <code>allowedActions</code>), and <code>progress</code> removes the need to map statuses to step numbers on the client.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>Design reasoning (driving the client from the response, as <code>allowedActions</code> already does): [Inference], no external standard defines this shape.</li><li><code>/v1/documents/...</code> is served by a document service that this spec does not define: [Open], it needs its own spec.</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>126 checks pass (was 113). New checks: progress matches status in every example; every document action in an example advertises its document; the advertised digest equals the digest in the matching request example.</p></div>
+<div><span class="lbl">หมายเหตุคะแนน</span><ul><li>Client ergonomics: 4 (document service not specified; no machine-readable link from an action to its `data` schema)</li></ul></div>
+</div>
+<div class="iter"><h3>Iteration 1 (spec v0.3.0): regulatory traceability 2 → 4</h3>
+<div><span class="lbl">เปลี่ยนอะไร</span><ul><li><code>ACCEPT_MARKET_CONDUCT</code> and <code>ACCEPT_PDPA_CONSENT</code> now require <code>documentDigest</code>, a lowercase hex SHA-256 of the exact document bytes the client displayed (new schema <code>DocumentDigest</code>). The server compares it with the digest of the current version; a mismatch gives 400 at <code>/data/documentDigest</code>.</li><li>Step results <code>marketConduct</code> and <code>pdpaConsent</code> keep <code>documentDigest</code> and a server-recorded <code>evidence</code> object (<code>AcceptanceEvidence</code>: <code>acceptedAt</code>, <code>channel</code> from the token's OAuth client, <code>acceptedBy</code> from the token subject). The client cannot supply evidence.</li><li>The regulatory note on BoT market conduct now says what is kept and what still needs confirming (device/IP, retention).</li></ul></div>
+<div><span class="lbl">ทำไม</span><p>a version string alone cannot prove which text the customer saw: if a document is edited without a version bump, the record still looks valid. A digest of the displayed bytes plus server-side time, channel and actor makes each acceptance provable later.</p></div>
+<div><span class="lbl">แหล่งอ้างอิง</span><ul><li>SHA-256: NIST FIPS 180-4, Secure Hash Standard (<a href="https://csrc.nist.gov/pubs/fips/180-4/upd1/final" target="_blank" rel="noopener">https://csrc.nist.gov/pubs/fips/180-4/upd1/final</a>) [Official, from prior knowledge; not fetched this iteration]</li><li>Need for evidence of acceptance under BoT market conduct and PDPA: [Unverified]; listed in the spec's regulatory points.</li></ul></div>
+<div><span class="lbl">ผลตรวจ</span><p>113 checks pass (was 107). New negative cases: market conduct without <code>documentDigest</code>, PDPA consent with a malformed digest. New standards check: both acceptance results keep <code>documentDigest</code> and <code>evidence</code>.</p></div>
+<div><span class="lbl">หมายเหตุคะแนน</span><ul><li>Regulatory traceability and evidence: 4 (DOPA and risk checks still lack an evidence record)</li></ul></div>
+</div>
+</section>
+
+<section id="rubric">
+<div class="sec-head"><span class="step">03 · เกณฑ์</span><h2>เกณฑ์และคะแนนตั้งต้น</h2></div>
+<p>Iterative improvement of <code>specs/debit-card-application.openapi.yaml</code>. Each iteration picks the weakest criterion, makes one focused change, validates with <code>specs/validate_spec.py</code> and regenerates <code>specs/debit-card-application.html</code>.</p>
+<p><b>Stop rule:</b> every criterion at 5, or two iterations in a row with no meaningful improvement.</p>
+<p><b>Scope:</b> local changes in <code>specs/</code> only; nothing committed or pushed.</p>
+<div class="tbl"><table><thead><tr><th>Criterion</th><th>Baseline</th><th>เหตุผลตอนเริ่ม</th><th>5 คะแนนคือ</th></tr></thead><tbody><tr><td>Standards conformance</td><td class="s s4">4</td><td>107 checks pass; problem type URIs are placeholders; Idempotency-Key is still a draft</td><td>Validator passes; every HTTP/error/idempotency rule traced to an RFC or draft section</td></tr><tr><td>Client ergonomics</td><td class="s s3">3</td><td><code>allowedActions</code> lists what is next, but not what data it needs; no progress indicator</td><td>A client can drive the whole flow from responses alone: what to send next, what each step needs, clear outcomes</td></tr><tr><td>Consistency and naming</td><td class="s s4">4</td><td>Mostly consistent; step names and action names differ slightly (PDPA)</td><td>One naming scheme for actions, statuses, steps, fields and problem types</td></tr><tr><td>Security and PII minimisation</td><td class="s s3">3</td><td>Masked ID and account; no stated rules on logging, retention, or what DOPA inputs are stored</td><td>Only needed PII collected, never echoed in full, logging/retention rules stated, no ID leaks</td></tr><tr><td>Resilience</td><td class="s s3">3</td><td>Retries via Idempotency-Key and 503; external checks are synchronous with no timeout budget or async path</td><td>Idempotent retries, external checks with timeouts and a defined retry path, no stuck states</td></tr><tr><td>Regulatory traceability and evidence</td><td class="s s2">2</td><td>Only version and timestamp are stored; no proof of the exact document shown or of the channel</td><td>Every acceptance/consent/check is provable later: what was shown, which version, when, through which channel, by whom</td></tr><tr><td>Evolvability</td><td class="s s3">3</td><td><code>/v1</code> in the URL; closed enums and <code>oneOf</code> mean a new action can break generated clients; no policy stated</td><td>New steps/fields/actions can be added without breaking existing clients; versioning policy stated</td></tr><tr><td>Examples and testability</td><td class="s s4">4</td><td>Examples for every action and outcome; negative cases automated; no end-to-end sequence</td><td>Every action, outcome and error has an example; negative cases are checked automatically</td></tr></tbody></table></div>
+</section>
+
+<section id="final"><div class="sec-head"><span class="step">04 · สรุปสุดท้าย</span><h2>สรุปสุดท้าย</h2></div><p>The loop stopped after 13 iterations because every criterion reached 5. The total went from 26/40 to 40/40, and the spec from v0.2.0 to v0.15.0. Each iteration changed one thing and was checked by <code>validate_spec.py</code>, which grew from 107 to 395 checks, including cross-checks of the Arazzo flows against the spec.</p>
+<p><b>What the design gained:</b></p>
+<ul><li><b>Traceability:</b> document digests and server-recorded evidence (<code>channel</code>, <code>actor</code>, <code>requestId</code>) on every step, and the risk rule set version.</li><li><b>Client guidance:</b> <code>allowedActions</code> names the document to show, whether step-up is needed, and the progress. A document endpoint with <code>Repr-Digest</code> and immutable caching.</li><li><b>Personal data:</b> six fields marked <code>writeOnly</code> and <code>x-pii</code>, no-log and no-cache rules, <code>Cache-Control: no-store</code>, and RFC 9470 step-up for <code>VERIFY_DOPA</code> and <code>CONFIRM</code>.</li><li><b>Resilience:</b> time budgets; 503 never stored under the idempotency key and never counting a DOPA attempt; client retry policy; <code>EXPIRED</code> so no application is left halfway.</li><li><b>Change over time:</b> a compatibility policy, extensible response enums with generator settings, and <code>Deprecation</code>/<code>Sunset</code>/<code>Link</code> headers on every 2xx.</li><li><b>Naming:</b> one naming scheme with the same document field names everywhere.</li><li><b>Errors:</b> a 14-entry problem type catalog.</li><li><b>Runnable flows:</b> <code>applyHappyPath</code> and <code>guardRails</code> in Arazzo 1.0.1.</li></ul>
+<p><b>What 5/5 does not mean.</b> The scores are this loop's own judgement against its rubric, not an external audit. Before production:</p>
+<ul><li><b>Compliance must confirm the Thai regulatory points</b> listed in the spec: PDPA lawful basis, AML handling of <code>HIGH</code> risk, BoT market conduct evidence, and DOPA formats and reference. None of the official texts could be retrieved.</li><li><b>Replace the placeholder values:</b> timeouts, 30-day expiry, MFA <code>acr</code> and 300 s, retention, and the problem docs host <code>api.example.com</code>.</li><li><b>Run the Arazzo flows against a real server.</b> They are only checked statically.</li><li><b>Track the Idempotency-Key draft</b> until it becomes an RFC.</li></ul>
+<p>Files: <code>specs/debit-card-application.openapi.yaml</code>, <code>specs/debit-card-application.arazzo.yaml</code>, <code>specs/debit-card-application.html</code>, <code>specs/validate_spec.py</code>, <code>specs/design-loop/STATE.md</code>, <code>specs/design-loop/summary.html</code>. Nothing committed or pushed.</p></section>
+
+<footer class="small muted">สร้างจาก <code>specs/design-loop/STATE.md</code> ด้วย <code>specs/design-loop/state2html.py</code> · spec: <code>specs/debit-card-application.openapi.yaml</code> · ยังไม่ได้ commit หรือ push</footer>
+
+</div>
+</body>
+</html>
