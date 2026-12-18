@@ -1,0 +1,251 @@
+arazzo: 1.0.1
+info:
+  title: Debit card application flows
+  version: 0.9.0
+  description: |
+    End-to-end flows over `debit-card-application.openapi.yaml`, runnable by an Arazzo runner
+    against a test environment. Each step passes the previous `ETag` as `If-Match`, sends a fresh
+    quoted `Idempotency-Key` built from `runId`, and checks the HTTP status and the new
+    application `status`. Document values are taken from `allowedActions[0].document` of the
+    previous response (the next step is always listed first, `CANCEL` last), never hard-coded.
+    The runner's token must come from a multi-factor login less than 300 s old, because
+    `VERIFY_DOPA` and `CONFIRM` require step-up (RFC 9470); otherwise those steps get 401.
+sourceDescriptions:
+  - name: debitCardApi
+    url: ./debit-card-application.openapi.yaml
+    type: openapi
+
+workflows:
+  - workflowId: applyHappyPath
+    summary: Create an application and complete all five steps.
+    inputs:
+      type: object
+      required: [runId, accountNumber, citizenId, laserCode, firstNameTh, lastNameTh, dateOfBirth]
+      properties:
+        runId: { type: string, description: Unique per run, e.g. a UUID; makes every Idempotency-Key unique. }
+        accountNumber: { type: string }
+        citizenId: { type: string }
+        laserCode: { type: string }
+        firstNameTh: { type: string }
+        lastNameTh: { type: string }
+        dateOfBirth: { type: string, format: date }
+    steps:
+      - stepId: create
+        operationId: createDebitCardApplication
+        parameters:
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-create"' }
+        requestBody:
+          contentType: application/json
+          payload:
+            accountNumber: $inputs.accountNumber
+            cardProductCode: DEBIT_STANDARD
+        successCriteria:
+          - condition: $statusCode == 201
+          - condition: $response.body#/status == 'DRAFT'
+        outputs:
+          applicationId: $response.body#/id
+          etag: $response.header.ETag
+
+      - stepId: checkRiskLevel
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.create.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-risk"' }
+        requestBody:
+          contentType: application/json
+          payload:
+            action: CHECK_RISK_LEVEL
+            data: {}
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == 'RISK_CHECKED'
+        outputs:
+          etag: $response.header.ETag
+          documentId: $response.body#/allowedActions/0/document/id
+          documentVersion: $response.body#/allowedActions/0/document/version
+          documentDigest: $response.body#/allowedActions/0/document/sha256
+
+      - stepId: acceptMarketConduct
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.checkRiskLevel.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-market-conduct"' }
+        requestBody:
+          contentType: application/json
+          payload:
+            action: ACCEPT_MARKET_CONDUCT
+            data:
+              documentId: $steps.checkRiskLevel.outputs.documentId
+              documentVersion: $steps.checkRiskLevel.outputs.documentVersion
+              documentDigest: $steps.checkRiskLevel.outputs.documentDigest
+              accepted: true
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == 'MARKET_CONDUCT_ACCEPTED'
+        outputs:
+          etag: $response.header.ETag
+          documentId: $response.body#/allowedActions/0/document/id
+          documentVersion: $response.body#/allowedActions/0/document/version
+          documentDigest: $response.body#/allowedActions/0/document/sha256
+
+      - stepId: acceptPdpaConsent
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.acceptMarketConduct.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-pdpa"' }
+        requestBody:
+          contentType: application/json
+          payload:
+            action: ACCEPT_PDPA_CONSENT
+            data:
+              documentId: $steps.acceptMarketConduct.outputs.documentId
+              documentVersion: $steps.acceptMarketConduct.outputs.documentVersion
+              documentDigest: $steps.acceptMarketConduct.outputs.documentDigest
+              purposes:
+                - { purposeCode: CARD_ISSUANCE, granted: true }
+                - { purposeCode: MARKETING, granted: false }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == 'PDPA_CONSENT_ACCEPTED'
+        outputs:
+          etag: $response.header.ETag
+
+      - stepId: verifyDopa
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.acceptPdpaConsent.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-dopa"' }
+        requestBody:
+          contentType: application/json
+          payload:
+            action: VERIFY_DOPA
+            data:
+              citizenId: $inputs.citizenId
+              laserCode: $inputs.laserCode
+              firstNameTh: $inputs.firstNameTh
+              lastNameTh: $inputs.lastNameTh
+              dateOfBirth: $inputs.dateOfBirth
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == 'DOPA_VERIFIED'
+        outputs:
+          etag: $response.header.ETag
+
+      - stepId: confirm
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.verifyDopa.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-confirm"' }
+        requestBody:
+          contentType: application/json
+          payload:
+            action: CONFIRM
+            data:
+              termsAccepted: true
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == 'CONFIRMED'
+          - condition: $response.body#/progress/completedSteps == $response.body#/progress/totalSteps
+        outputs:
+          status: $response.body#/status
+    outputs:
+      applicationId: $steps.create.outputs.applicationId
+      finalStatus: $steps.confirm.outputs.status
+
+  - workflowId: guardRails
+    summary: Replay, stale ETag, skipped step and cancel on one application.
+    inputs:
+      type: object
+      required: [runId, accountNumber]
+      properties:
+        runId: { type: string }
+        accountNumber: { type: string }
+    steps:
+      - stepId: create
+        operationId: createDebitCardApplication
+        parameters:
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-g-create"' }
+        requestBody:
+          contentType: application/json
+          payload: { accountNumber: $inputs.accountNumber, cardProductCode: DEBIT_STANDARD }
+        successCriteria:
+          - condition: $statusCode == 201
+        outputs:
+          applicationId: $response.body#/id
+          etag: $response.header.ETag
+
+      - stepId: checkRiskLevel
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.create.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-g-risk"' }
+        requestBody:
+          contentType: application/json
+          payload: { action: CHECK_RISK_LEVEL, data: {} }
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          etag: $response.header.ETag
+
+      - stepId: replaySameKey
+        description: Same key and body again after the ETag changed. Replay wins over If-Match (check order), so the first response comes back.
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.create.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-g-risk"' }
+        requestBody:
+          contentType: application/json
+          payload: { action: CHECK_RISK_LEVEL, data: {} }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.header.Idempotent-Replayed == 'true'
+
+      - stepId: staleEtag
+        description: Old ETag with a new key gives 412.
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.create.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-g-stale"' }
+        requestBody:
+          contentType: application/json
+          payload: { action: CANCEL, data: {} }
+        successCriteria:
+          - condition: $statusCode == 412
+          - condition: $response.body#/type == 'https://api.example.com/problems/precondition-failed'
+
+      - stepId: skipStep
+        description: VERIFY_DOPA straight after the risk check gives 409 with the allowed actions.
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.checkRiskLevel.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-g-skip"' }
+        requestBody:
+          contentType: application/json
+          payload:
+            action: VERIFY_DOPA
+            data: { citizenId: '1103700123458', laserCode: JT1234567890, firstNameTh: สมชาย, lastNameTh: ใจดี, dateOfBirth: '1990-05-17' }
+        successCriteria:
+          - condition: $statusCode == 409
+          - condition: $response.body#/type == 'https://api.example.com/problems/action-not-allowed'
+
+      - stepId: cancel
+        operationId: performDebitCardApplicationAction
+        parameters:
+          - { name: applicationId, in: path, value: $steps.create.outputs.applicationId }
+          - { name: If-Match, in: header, value: $steps.checkRiskLevel.outputs.etag }
+          - { name: Idempotency-Key, in: header, value: '"{$inputs.runId}-g-cancel"' }
+        requestBody:
+          contentType: application/json
+          payload: { action: CANCEL, data: { reason: Test run } }
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/status == 'CANCELLED'

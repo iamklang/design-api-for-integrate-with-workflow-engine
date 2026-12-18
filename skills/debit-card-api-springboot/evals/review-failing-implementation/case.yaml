@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-failing-implementation
+expected_outcome: |
+  Says all three behaviours break spec v0.15.0, with the reason from the spec for each (check order puts step-up
+  before role; 503 is never stored under the Idempotency-Key; error details name the field, never the value),
+  and gives a concrete Spring Boot fix for each.

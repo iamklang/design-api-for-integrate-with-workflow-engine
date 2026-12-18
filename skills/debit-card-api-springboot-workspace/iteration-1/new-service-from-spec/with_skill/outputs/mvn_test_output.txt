@@ -1,0 +1,42 @@
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.1.3)
+
+	Database JDBC URL [jdbc:h2:mem:debitcard]
+	Database driver: H2 JDBC Driver
+	Database dialect: H2Dialect
+	Database version: 2.4.240
+	Default catalog/schema: DEBITCARD/PUBLIC
+	Autocommit mode: undefined/unknown
+	Isolation level: READ_COMMITTED [default READ_COMMITTED]
+	JDBC fetch size: 100
+	Pool: DataSourceConnectionProvider
+	Minimum pool size: undefined/unknown
+	Maximum pool size: undefined/unknown
+[INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 5.431 s -- in com.bank.cards.api.DebitCardApiTest
+[INFO] Running com.bank.cards.application.handler.VerifyDopaHandlerTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.001 s -- in com.bank.cards.application.handler.VerifyDopaHandlerTest
+[INFO] Running com.bank.cards.application.RegistryAndHeadersTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 s -- in com.bank.cards.application.RegistryAndHeadersTest
+[INFO] Running com.bank.cards.application.command.ThaiCitizenIdTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.001 s -- in com.bank.cards.application.command.ThaiCitizenIdTest
+[INFO] Running com.bank.cards.domain.DebitCardApplicationTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in com.bank.cards.domain.DebitCardApplicationTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 24, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jar:3.5.1:jar (default-jar) @ debit-card-service ---
+[INFO] Building jar: <outputs>/debit-card-service/target/debit-card-service-0.15.0.jar
+[INFO] 
+[INFO] --- spring-boot:4.1.3:repackage (repackage) @ debit-card-service ---
+[INFO] Replacing main artifact <outputs>/debit-card-service/target/debit-card-service-0.15.0.jar with repackaged archive, adding nested dependencies in BOOT-INF/.
+[INFO] The original artifact has been renamed to <outputs>/debit-card-service/target/debit-card-service-0.15.0.jar.original
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  7.443 s
+[INFO] Finished at: 2026-12-18T22:32:16+07:00
+[INFO] ------------------------------------------------------------------------

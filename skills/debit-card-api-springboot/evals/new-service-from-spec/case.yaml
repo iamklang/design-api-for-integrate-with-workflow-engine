@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: new-service-from-spec
+expected_outcome: |
+  A new Maven project in debit-card-service, package com.bank.cards, implementing spec v0.15.0 with stubs for the
+  risk engine, DOPA and account lookup. mvn test passes, the app runs with a test profile, and the skill's
+  conformance.py reports 0 failed checks against it. The answer lists what is still a stub or placeholder.

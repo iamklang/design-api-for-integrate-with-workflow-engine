@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: debit-card-application-api
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update   # use Flyway/Liquibase in a real service
+  datasource:
+    url: jdbc:h2:mem:debitcard;DB_CLOSE_DELAY=-1
+server:
+  servlet:
+    context-path: /v1   # the API version is the path prefix; hrefs and Location are /v1/...
+  shutdown: graceful
+logging:
+  level:
+    # never log request/response bodies of this API (spec "Personal data handling")
+    org.springframework.web: INFO
+
+debitcard:
+  application-ttl: P30D               # placeholder (spec "Assumptions")
+  problem-base-uri: https://api.example.com/problems/
+  channels:                           # OAuth client id -> StepEvidence.channel
+    mobile-app: MOBILE_APP
+    internet-banking: INTERNET_BANKING
+    branch-portal: BRANCH
+  step-up:
+    acr: urn:bank:acr:mfa
+    max-age: 300s
+  external:
+    risk-timeout: 3s
+    dopa-timeout: 5s
+    retry-after-seconds: 5
+    circuit-open-duration: 30s
+  idempotency:
+    retention: 24h
+    in-progress-timeout: 60s
+  deprecation:
+    enabled: false                    # turn on once /v2 ships (RFC 9745 / RFC 8594)
+  documents:
+    market-conduct:
+      DEBIT_STANDARD: MC-DEBIT-STANDARD/2026.03
+      DEBIT_PLATINUM: MC-DEBIT-PLATINUM/2026.03
+    pdpa: PDPA-NOTICE/2026.01

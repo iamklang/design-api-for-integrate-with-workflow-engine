@@ -1,0 +1,2028 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Debit Card Application API (Option B)",
+  "version": "0.15.0",
+  "summary": "Status-driven debit card application with one action endpoint.",
+  "description": "Status-driven API for applying for a debit card, built on the \"Option B\" design:\nevery step is `POST /debit-card-applications/{applicationId}/actions` with body `{action, data}`.\n\n## Flow\n| # | Step | `action` | From status | To status |\n|---|------|----------|-------------|-----------|\n| 1 | Check risk level | `CHECK_RISK_LEVEL` | `DRAFT` | `RISK_CHECKED`, or `REJECTED` when the risk level is `HIGH` |\n| 2 | Accept market conduct | `ACCEPT_MARKET_CONDUCT` | `RISK_CHECKED` | `MARKET_CONDUCT_ACCEPTED` |\n| 3 | Accept PDPA consent | `ACCEPT_PDPA_CONSENT` | `MARKET_CONDUCT_ACCEPTED` | `PDPA_CONSENT_ACCEPTED` |\n| 4 | Check DOPA | `VERIFY_DOPA` | `PDPA_CONSENT_ACCEPTED` | `DOPA_VERIFIED`; on a mismatch the status stays; after 3 mismatches `REJECTED` |\n| 5 | Confirm | `CONFIRM` | `DOPA_VERIFIED` | `CONFIRMED` |\n| - | Cancel | `CANCEL` | any non-final status | `CANCELLED` |\n| - | Expire (server, no action) | none | any non-final status, at `expiresAt` | `EXPIRED` |\n\n`CONFIRMED`, `REJECTED`, `CANCELLED` and `EXPIRED` are final. Steps cannot be skipped or repeated: an action\nfrom the wrong status gets 409 with the current `allowedActions`.\n\n## Rules for every action call\n- **`If-Match` is required** (RFC 9110 §13.1.1, RFC 6585 §3). Send the `ETag` from the last\n  response. Missing gives 428; a value that does not match gives 412 with the current `ETag`.\n  Comparison is strong, as RFC 9110 requires for If-Match, so a weak tag `W/\"…\"` never matches\n  and also gives 412.\n- **`Idempotency-Key` is required** (draft-ietf-httpapi-idempotency-key-header-09). The value is a\n  Structured Field String, so it is sent in double quotes: `Idempotency-Key: \"8e03978e-…\"`.\n  - Missing or malformed key: 400 (`idempotency-key-missing` / `invalid-idempotency-key`).\n  - Same key, same body: the first response is replayed (draft §2.6).\n  - Same key, different body: 422 (draft §2.7).\n  - Same key while the first request is still running: 409 `idempotency-request-in-progress` (draft §2.6).\n  - **Fingerprint** (draft §2.4): SHA-256 of the whole request body (`action` and `data`) with\n    object keys sorted, so key order does not matter.\n  - **Scope and expiry** (draft §2.3): a key is scoped to the caller and the application and is\n    kept for 24 hours; after that the same key is treated as new.\n- **`data` is strict.** Fields that don't belong to the action give 400 with a JSON Pointer\n  (RFC 6901) such as `/data/citizenId`. A missing `data` counts as `{}`.\n- **Errors** are RFC 9457 `application/problem+json` with a stable `type`; the `status` member\n  always equals the HTTP status code (RFC 9457 §3.1.2).\n- **Step-up for sensitive actions** (RFC 9470). `VERIFY_DOPA` (sends ID card data) and\n  `CONFIRM` (commits the application) need a token from multi-factor login (`acr` =\n  `urn:bank:acr:mfa`) issued at most 300 s ago (`auth_time`). Otherwise the API answers 401\n  `step-up-required` with\n  `WWW-Authenticate: Bearer error=\"insufficient_user_authentication\", acr_values=\"urn:bank:acr:mfa\", max_age=300`.\n  The client re-authenticates and sends the same request again with the same\n  `Idempotency-Key`; nothing was stored. `allowedActions[].stepUp` says in advance which\n  actions need it, so the client can step up before the call.\n- **Check order:** authentication (401) → unknown action (400) → step-up (401) → role (403) → `data` (400)\n  → idempotency (replay, 409 or 422) → application visible to caller (404) → `If-Match` (412)\n  → status (409) → external check (503) → state change. Preconditions are evaluated only when\n  the request would otherwise succeed, as RFC 9110 §13.2.1 requires.\n\n## Retries and external checks\n`CHECK_RISK_LEVEL` and `VERIFY_DOPA` call an external system inside the request. Every outcome\nbelow leaves the application either fully changed or not changed at all.\n- **Time budget.** The server gives the risk engine 3 s and DOPA 5 s, and answers within 8 s.\n  Clients should wait at least 10 s before giving up on a response.\n- **External system slow or down → 503** with `Retry-After` (RFC 9110 §10.2.3). Nothing\n  changed and the DOPA attempt is **not** counted. When the circuit breaker is open the 503\n  comes at once, without calling the system.\n- **503 is not stored under the `Idempotency-Key`.** Only final outcomes (2xx and 4xx other\n  than 409 `idempotency-request-in-progress`) are stored and replayed, so a retry with the same\n  key runs the action again instead of replaying the 503.\n- **Client lost the response** (timeout, dropped connection): send the same request again with\n  the same `Idempotency-Key` and `If-Match`. It is replayed if it finished, gets 409\n  `idempotency-request-in-progress` if it is still running, or runs if it never started.\n  After a 409, wait about 1 s and try again.\n- **Retry policy for clients:** at most 3 retries, waiting `Retry-After` when present, otherwise\n  exponential backoff with jitter (1 s, 2 s, 4 s). After that, show \"try again later\". The\n  application stays in its status, so the customer can resume from `GET` later.\n- **No application is left half-way.** Every non-final application has `expiresAt`, 30 days\n  after `createdAt`. At that time the server moves it to `EXPIRED` (final, no\n  `allowedActions`); in the Camunda process this is a timer boundary event on the waiting\n  task. An action sent after that gets 409 `action-not-allowed` with `currentStatus: EXPIRED`.\n  `expiresAt` does not move when a step completes, so a customer cannot keep an old risk\n  result or document acceptance alive forever.\n- **Repeating is safe.** A risk check reads the profile, and a DOPA check only verifies; neither\n  has an external side effect, so a second call after an unclear failure cannot cause harm.\n\n## Executable flows\n`debit-card-application.arazzo.yaml` (Arazzo 1.0.1) describes two runnable flows against this\nspec: `applyHappyPath` (create, five steps, `CONFIRMED`) and `guardRails` (replay with the same\nkey, stale `ETag` → 412, skipped step → 409, `CANCEL`). Each step chains `ETag` → `If-Match`\nand takes document values from the previous response. Run them against a test environment with\nan Arazzo runner; `validate_spec.py` checks that they still match this spec.\n\n## Naming conventions\n| Thing | Pattern | Example |\n|---|---|---|\n| Action | `VERB_OBJECT`, imperative | `VERIFY_DOPA`, `ACCEPT_PDPA_CONSENT` |\n| Status | `OBJECT_PAST-PARTICIPLE`: what is true after the action | `DOPA_VERIFIED`, `PDPA_CONSENT_ACCEPTED` |\n| Step result | camelCase noun under `steps` | `steps.dopa`, `steps.pdpaConsent` |\n| Fields | camelCase; `…At` for timestamps (RFC 3339), `…Masked` for masked values, `…Code` for coded values | `checkedAt`, `citizenIdMasked`, `reasonCode` |\n| Document fields | the same three names on every document step, request and result | `documentId`, `documentVersion`, `documentDigest` |\n| Problem `type` | kebab-case under `/problems/` | `action-not-allowed` |\n\nAction to status to step result: `CHECK_RISK_LEVEL` → `RISK_CHECKED` → `riskCheck`;\n`ACCEPT_MARKET_CONDUCT` → `MARKET_CONDUCT_ACCEPTED` → `marketConduct`;\n`ACCEPT_PDPA_CONSENT` → `PDPA_CONSENT_ACCEPTED` → `pdpaConsent`;\n`VERIFY_DOPA` → `DOPA_VERIFIED` → `dopa`; `CONFIRM` → `CONFIRMED` → `confirmation`;\n`CANCEL` → `CANCELLED`.\n\n## Compatibility and versioning\nThe `/v1` contract only grows. These changes can ship without notice, so clients must be\nwritten to survive them:\n- **New response fields.** Ignore fields you don't know (problem members too, RFC 9457 §3.2).\n- **New values in enums marked `x-extensible-enum: true`** (status, action, risk level,\n  channel, purpose, DOPA result, rejection reason). Treat an unknown `status` as \"in progress\"\n  and drive the screen from `allowedActions`; skip an `allowedActions` entry whose `action`\n  you don't know; show an unknown `reasonCode` as a generic rejection. Generated clients must\n  not fail on unknown enum values. With openapi-generator set `enumUnknownDefaultCase=true`\n  (adds an `unknown_default_open_api` value); with hand-written Jackson models enable\n  `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` and mark an `UNKNOWN` constant with\n  `@JsonEnumDefaultValue`.\n- **New steps and actions.** A new step appears as a new `status`, a new `action` in\n  `allowedActions` and a new `oneOf` member. Old clients keep working as long as they follow\n  `allowedActions` rather than a hard-coded step order; `progress.totalSteps` changes too.\n- **New problem `type`s.** Fall back on the HTTP status for types you don't know.\n\nBreaking changes go to `/v2`: removing or renaming a field or value, making an optional\nrequest field required, or changing a field's meaning. `/v1` keeps running for at least\n12 months after `/v2` ships. During that period every `/v1` success response carries:\n```\nDeprecation: @1814400000\nSunset: Sat, 01 Jul 2028 00:00:00 GMT\nLink: <https://api.example.com/docs/v1-deprecation>; rel=\"deprecation\"; type=\"text/html\"\n```\n`Deprecation` (RFC 9745) is when `/v1` became deprecated, `Sunset` (RFC 8594) is when it stops\nanswering, at least 12 months later. Clients should alert on the first `Deprecation` header\nthey see. The headers are declared on every 2xx response, so generated clients can read them.\n`info.version` follows semantic versioning for the document: minor for additive changes,\nmajor only together with a new path version.\n\n## Personal data handling\nFields marked `x-pii: true` are personal data. They are `writeOnly`: accepted in requests,\nnever returned in any response.\n- **Use, then drop.** `VERIFY_DOPA` inputs are sent to DOPA and discarded. The server keeps\n  only `result`, `citizenIdMasked` and `checkedAt`. The laser code, names and date of birth\n  are not stored.\n- **Not in logs.** Request and response bodies of `/actions` and of create are not logged;\n  access logs keep method, path, status and the `Idempotency-Key` only. Problem `detail` and\n  `errors[].detail` name the field, never its value.\n- **Not in the idempotency store.** It keeps the request fingerprint (SHA-256) and the\n  response, which by the rule above holds no `x-pii` values.\n- **Not cached.** Every response that carries application data sends\n  `Cache-Control: no-store` (RFC 9111 §5.2.2.5), so shared and browser caches keep no copy.\n- **Masked output.** Account number as `******7890`, citizen ID as `x-xxxx-xxxxx-45-8`.\n\n## Problem types\nEvery error `type` is defined here, as RFC 9457 §4 asks of a new problem type. Each URI is\nabsolute (§3.1.1) and must resolve to an HTML page with this row's content (§4); publish\nthose pages under `https://api.example.com/problems/` (placeholder host) before go-live.\n| `type` (under `/problems/`) | Status | Title | When | What the client does |\n|---|---|---|---|---|\n| `invalid-payload` | 400 | Invalid request data | `data` fails the action's schema; `errors[].pointer` names each field | Fix the fields and send a new request with a new key |\n| `unknown-action` | 400 | Unknown action | `action` is not in the enum | Update the client |\n| `idempotency-key-missing` | 400 | Idempotency-Key required | No `Idempotency-Key` header | Add a quoted key and resend |\n| `invalid-idempotency-key` | 400 | Invalid Idempotency-Key | Key not a quoted 8–128 character string | Send a valid key |\n| `unauthorized` | 401 | Unauthorized | Token missing, expired or invalid | Get a new token |\n| `step-up-required` | 401 | Stronger authentication required | `VERIFY_DOPA`/`CONFIRM` without a fresh MFA login | Log in with `acr_values` within `max_age`, resend with the same key |\n| `forbidden-action` | 403 | Action not permitted for your role | Role may not send this action | Do not retry |\n| `not-found` | 404 | Application not found | Unknown id or another customer's application | Do not retry |\n| `action-not-allowed` | 409 | Action not allowed in current status | Wrong step for the status; body has `currentStatus` and `allowedActions` | Re-read and follow `allowedActions` |\n| `idempotency-request-in-progress` | 409 | Request still being processed | Same key while the first call runs | Wait about 1 s, resend with the same key |\n| `precondition-failed` | 412 | Application was changed | `If-Match` does not match (or is weak) | Re-read, retry with the new `ETag` and a new key |\n| `idempotency-key-reused` | 422 | Idempotency-Key reused with a different request | Same key, different body | Use a new key for a new request |\n| `precondition-required` | 428 | If-Match required | No `If-Match` | Read the application and send its `ETag` |\n| `dependency-unavailable` | 503 | Verification service unavailable | Risk engine or DOPA timed out or circuit open | Wait `Retry-After`, resend with the same key |\n\n## Standards this spec follows\n| Topic | Reference |\n|---|---|\n| Description format | OpenAPI 3.1 (document declares 3.1.0; reviewed against the 3.1.1 text, which tools must treat the same), JSON Schema 2020-12 |\n| HTTP semantics, ETag, If-Match, 412, Retry-After, 401 + WWW-Authenticate | RFC 9110 |\n| 428 Precondition Required | RFC 6585 §3 |\n| `Cache-Control: no-store` on data responses | RFC 9111 §5.2.2.5 |\n| `writeOnly` for personal data fields | JSON Schema 2020-12 Validation §9.4, OpenAPI 3.1 |\n| Deprecation and sunset of `/v1` (headers on every 2xx) | RFC 9745, RFC 8594, RFC 8288 `Link` |\n| Document integrity and caching | RFC 9530 `Repr-Digest`, RFC 8246 `immutable` |\n| End-to-end flows | Arazzo Specification 1.0.1 (OpenAPI Initiative) |\n| Step-up authentication challenge | RFC 9470 |\n| Bearer token and its challenge | RFC 6750 |\n| Error body | RFC 9457 (problem details), RFC 6901 (JSON Pointer) |\n| `Idempotency-Key` | draft-ietf-httpapi-idempotency-key-header-09 (Internet-Draft, not yet an RFC), RFC 9651 (Structured Fields) |\n\n`Idempotent-Replayed` is **not** defined by any standard; it is a common vendor convention\n(e.g. Stripe) kept here as an optional hint for clients.\n\n## Assumptions (confirm with the business)\n- **\"papa\"** in the requirement is read as **PDPA consent** (Personal Data Protection Act).\n- **\"Check DOPA\"** is the online ID card check with the Department of Provincial Administration\n  (citizen ID, laser code, Thai name, date of birth).\n- **Risk level** is computed by the bank's risk engine from the customer profile; the client sends\n  no answers. `HIGH` ends the application as `REJECTED`. If high-risk customers should go to a\n  branch instead, add a `REFERRED` status.\n- **DOPA mismatch** is a business result, not an error: the call returns 200, the status stays and\n  `attemptsRemaining` drops. After 3 mismatches the application becomes `REJECTED`.\n- **Risk and DOPA are called synchronously** inside the action, within the time budget in\n  \"Retries and external checks\". If DOPA is often slower than 5 s, switch `VERIFY_DOPA` to 202\n  Accepted with a `VERIFYING_DOPA` status instead.\n- **Expiry after 30 days** is a placeholder; the real period comes from the product owner and\n  how long a risk result and DOPA check may be relied on.\n- Only the customer who created the application (role `CUSTOMER`) can see or act on it; other\n  customers get 404.\n\n## Regulatory points not verified against official text\nThe official Thai texts could not be retrieved while writing this spec (Royal Gazette, AMLO and\nDOPA sites refused automated access). Confirm these with compliance before go-live:\n- **PDPA (พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562):** processing needed to issue the card may rest\n  on the contract basis rather than on consent. If so, step 3 should record acknowledgement of\n  the privacy notice plus optional consents only, and `CARD_ISSUANCE` should not be a consent\n  purpose.\n- **AML/CDD (กฎกระทรวงการตรวจสอบเพื่อทราบข้อเท็จจริงเกี่ยวกับลูกค้า พ.ศ. 2563):** whether a `HIGH`\n  risk customer must be refused, or instead go through enhanced due diligence (a `REFERRED`\n  status).\n- **BoT market conduct** (ประกาศการบริหารจัดการด้านการให้บริการแก่ลูกค้าอย่างเป็นธรรม): which\n  document must be shown and what evidence of acceptance must be kept. The spec already keeps\n  the document digest, version, time, channel, customer and request for each acceptance\n  (`StepEvidence`); confirm whether more is required (e.g. device or IP) and for how long.\n- **DOPA check:** the exact input fields, the date format (Buddhist Era or Gregorian) and the\n  laser code format. A news report of the DOPA registration bureau lists citizen ID, first name,\n  last name, date of birth and laser ID, and says the result is only \"normal\" or \"abnormal\".\n  Also confirm whether DOPA returns a transaction reference (`steps.dopa.referenceId`).\n",
+  "contact": {
+   "name": "API owner"
+  }
+ },
+ "externalDocs": {
+  "description": "Option B design and reference implementation (reports/Option B action ใน body บน Spring Boot.md)",
+  "url": "https://github.com/iamklang/design-api-for-integrate-with-workflow-engine"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com/v1"
+  }
+ ],
+ "security": [
+  {
+   "bearerAuth": []
+  }
+ ],
+ "tags": [
+  {
+   "name": "Debit card applications"
+  },
+  {
+   "name": "Customer documents"
+  }
+ ],
+ "paths": {
+  "/debit-card-applications": {
+   "post": {
+    "tags": [
+     "Debit card applications"
+    ],
+    "operationId": "createDebitCardApplication",
+    "summary": "Start a debit card application (status DRAFT)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateApplicationRequest"
+       },
+       "examples": {
+        "create": {
+         "value": {
+          "accountNumber": "1234567890",
+          "cardProductCode": "DEBIT_STANDARD"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Application created.",
+      "headers": {
+       "Deprecation": {
+        "$ref": "#/components/headers/Deprecation"
+       },
+       "Sunset": {
+        "$ref": "#/components/headers/Sunset"
+       },
+       "Link": {
+        "$ref": "#/components/headers/DeprecationLink"
+       },
+       "Cache-Control": {
+        "$ref": "#/components/headers/CacheControl"
+       },
+       "Location": {
+        "description": "URL of the new application.",
+        "schema": {
+         "type": "string",
+         "format": "uri-reference"
+        },
+        "example": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11"
+       },
+       "ETag": {
+        "$ref": "#/components/headers/ETag"
+       },
+       "Idempotent-Replayed": {
+        "$ref": "#/components/headers/IdempotentReplayed"
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DebitCardApplication"
+        },
+        "examples": {
+         "draft": {
+          "$ref": "#/components/examples/DraftApplication"
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/RequestInProgress"
+     },
+     "422": {
+      "$ref": "#/components/responses/IdempotencyKeyReused"
+     }
+    }
+   }
+  },
+  "/debit-card-applications/{applicationId}": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/ApplicationId"
+    }
+   ],
+   "get": {
+    "tags": [
+     "Debit card applications"
+    ],
+    "operationId": "getDebitCardApplication",
+    "summary": "Read an application, its step results and allowed actions",
+    "responses": {
+     "200": {
+      "description": "Current state. Use the `ETag` as `If-Match` on the next action.",
+      "headers": {
+       "Deprecation": {
+        "$ref": "#/components/headers/Deprecation"
+       },
+       "Sunset": {
+        "$ref": "#/components/headers/Sunset"
+       },
+       "Link": {
+        "$ref": "#/components/headers/DeprecationLink"
+       },
+       "Cache-Control": {
+        "$ref": "#/components/headers/CacheControl"
+       },
+       "ETag": {
+        "$ref": "#/components/headers/ETag"
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DebitCardApplication"
+        },
+        "examples": {
+         "dopaVerified": {
+          "$ref": "#/components/examples/DopaVerifiedApplication"
+         },
+         "expired": {
+          "$ref": "#/components/examples/ExpiredApplication"
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  },
+  "/documents/{documentId}/{documentVersion}": {
+   "get": {
+    "tags": [
+     "Customer documents"
+    ],
+    "operationId": "getCustomerDocument",
+    "summary": "Fetch the exact document a step asks the customer to read",
+    "description": "Follow `allowedActions[].document.href`. A document version never changes, so the response\nis cacheable for a long time and carries its SHA-256 in `Repr-Digest` (RFC 9530). The client\ncan check it against `document.sha256` before display (same bytes; hex there, base64 here).\nIt holds no personal data, so unlike application responses it may be cached.\n",
+    "parameters": [
+     {
+      "name": "documentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "$ref": "#/components/schemas/DocumentId"
+      }
+     },
+     {
+      "name": "documentVersion",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "$ref": "#/components/schemas/DocumentVersion"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The document as served to the customer, byte for byte.",
+      "headers": {
+       "Deprecation": {
+        "$ref": "#/components/headers/Deprecation"
+       },
+       "Sunset": {
+        "$ref": "#/components/headers/Sunset"
+       },
+       "Link": {
+        "$ref": "#/components/headers/DeprecationLink"
+       },
+       "ETag": {
+        "description": "Strong ETag; the hex SHA-256 of the body in quotes.",
+        "schema": {
+         "type": "string"
+        },
+        "example": "\"733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6\""
+       },
+       "Repr-Digest": {
+        "description": "SHA-256 of the representation (RFC 9530 §3), Structured Field Dictionary with a byte sequence.",
+        "schema": {
+         "type": "string",
+         "pattern": "^sha-256=:[A-Za-z0-9+/]{43}=:$"
+        },
+        "example": "sha-256=:czxSjx3X7hB37vfLuqmRF9thZ4i4Q6lmRweK+cBW6cY=:"
+       },
+       "Cache-Control": {
+        "description": "A version is immutable (RFC 9111 §5.2.2.1 `max-age`, §5.2.2.9 `public`, RFC 8246 `immutable`).",
+        "schema": {
+         "type": "string",
+         "enum": [
+          "public, max-age=31536000, immutable"
+         ]
+        },
+        "example": "public, max-age=31536000, immutable"
+       }
+      },
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        },
+        "example": "<!doctype html><html lang=\"th\"><title>Market conduct disclosure</title>…</html>"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  },
+  "/debit-card-applications/{applicationId}/actions": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/ApplicationId"
+    }
+   ],
+   "post": {
+    "tags": [
+     "Debit card applications"
+    ],
+    "operationId": "performDebitCardApplicationAction",
+    "summary": "Perform the next step (or cancel)",
+    "description": "One endpoint for all steps. `action` chooses the step and `data` carries only that step's\nfields. Read `allowedActions` from the last response to know what can be sent next; for\ndocument steps, `allowedActions[].document` says which document to display and what to send back.\n",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/IfMatch"
+     },
+     {
+      "$ref": "#/components/parameters/IdempotencyKey"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ActionRequest"
+       },
+       "examples": {
+        "checkRiskLevel": {
+         "summary": "Step 1 - check risk level",
+         "value": {
+          "action": "CHECK_RISK_LEVEL",
+          "data": {}
+         }
+        },
+        "acceptMarketConduct": {
+         "summary": "Step 2 - accept market conduct disclosure",
+         "value": {
+          "action": "ACCEPT_MARKET_CONDUCT",
+          "data": {
+           "documentId": "MC-DEBIT-STANDARD",
+           "documentVersion": "2026.03",
+           "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+           "accepted": true
+          }
+         }
+        },
+        "acceptPdpaConsent": {
+         "summary": "Step 3 - accept PDPA consent",
+         "value": {
+          "action": "ACCEPT_PDPA_CONSENT",
+          "data": {
+           "documentId": "PDPA-NOTICE",
+           "documentVersion": "2026.01",
+           "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
+           "purposes": [
+            {
+             "purposeCode": "CARD_ISSUANCE",
+             "granted": true
+            },
+            {
+             "purposeCode": "MARKETING",
+             "granted": false
+            }
+           ]
+          }
+         }
+        },
+        "verifyDopa": {
+         "summary": "Step 4 - verify ID card with DOPA",
+         "value": {
+          "action": "VERIFY_DOPA",
+          "data": {
+           "citizenId": "1103700123458",
+           "laserCode": "JT1234567890",
+           "firstNameTh": "สมชาย",
+           "lastNameTh": "ใจดี",
+           "dateOfBirth": "1990-05-17"
+          }
+         }
+        },
+        "confirm": {
+         "summary": "Step 5 - confirm",
+         "value": {
+          "action": "CONFIRM",
+          "data": {
+           "termsAccepted": true
+          }
+         }
+        },
+        "cancel": {
+         "summary": "Cancel from any non-final status",
+         "value": {
+          "action": "CANCEL",
+          "data": {
+           "reason": "Changed my mind"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Action accepted, or replayed from an earlier call with the same `Idempotency-Key`.\nFor `VERIFY_DOPA` a mismatch is also 200: check `steps.dopa.result`.\n",
+      "headers": {
+       "Deprecation": {
+        "$ref": "#/components/headers/Deprecation"
+       },
+       "Sunset": {
+        "$ref": "#/components/headers/Sunset"
+       },
+       "Link": {
+        "$ref": "#/components/headers/DeprecationLink"
+       },
+       "Cache-Control": {
+        "$ref": "#/components/headers/CacheControl"
+       },
+       "ETag": {
+        "$ref": "#/components/headers/ETag"
+       },
+       "Idempotent-Replayed": {
+        "$ref": "#/components/headers/IdempotentReplayed"
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DebitCardApplication"
+        },
+        "examples": {
+         "afterRiskCheck": {
+          "$ref": "#/components/examples/RiskCheckedApplication"
+         },
+         "rejectedHighRisk": {
+          "$ref": "#/components/examples/RejectedHighRiskApplication"
+         },
+         "marketConductAccepted": {
+          "$ref": "#/components/examples/MarketConductAcceptedApplication"
+         },
+         "dopaMismatch": {
+          "$ref": "#/components/examples/DopaMismatchApplication"
+         },
+         "dopaVerified": {
+          "$ref": "#/components/examples/DopaVerifiedApplication"
+         },
+         "confirmed": {
+          "$ref": "#/components/examples/ConfirmedApplication"
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/ActionNotAllowed"
+     },
+     "412": {
+      "$ref": "#/components/responses/PreconditionFailed"
+     },
+     "422": {
+      "$ref": "#/components/responses/IdempotencyKeyReused"
+     },
+     "428": {
+      "$ref": "#/components/responses/PreconditionRequired"
+     },
+     "503": {
+      "$ref": "#/components/responses/DependencyUnavailable"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearerAuth": {
+    "type": "http",
+    "scheme": "bearer",
+    "bearerFormat": "JWT",
+    "description": "Customer access token (JWT). `sub` is the customer id; role `CUSTOMER`. The API also reads\n`acr` and `auth_time` (OpenID Connect Core §2) for the step-up rule on `VERIFY_DOPA` and `CONFIRM`.\n"
+   }
+  },
+  "parameters": {
+   "ApplicationId": {
+    "name": "applicationId",
+    "in": "path",
+    "required": true,
+    "schema": {
+     "type": "string",
+     "format": "uuid"
+    }
+   },
+   "IfMatch": {
+    "name": "If-Match",
+    "in": "header",
+    "required": true,
+    "description": "RFC 9110 `If-Match = \"*\" / #entity-tag`. Normally the single `ETag` from the last response,\ne.g. `\"3\"`. Missing → 428. No listed tag matches the current version (strong comparison,\nso `W/\"3\"` never matches) → 412. `*` matches any existing application.\n",
+    "schema": {
+     "type": "string",
+     "minLength": 1
+    },
+    "example": "\"3\""
+   },
+   "IdempotencyKey": {
+    "name": "Idempotency-Key",
+    "in": "header",
+    "required": true,
+    "description": "Structured Field String (RFC 9651), so the value is in double quotes. Inside the quotes:\n8–128 characters from `A-Z a-z 0-9 _ - : .`; a UUID is recommended. Use a new key per\nintended operation (per user tap) and the same key for retries of it. Missing → 400,\nsame key + different body → 422, same key while still processing → 409. Kept 24 hours.\n",
+    "schema": {
+     "type": "string",
+     "pattern": "^\"[A-Za-z0-9_\\-:.]{8,128}\"$"
+    },
+    "example": "\"0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b77\""
+   }
+  },
+  "headers": {
+   "Deprecation": {
+    "description": "Present only once `/v1` is deprecated (RFC 9745 §2): a Structured Field Date, the time the\ndeprecation took effect.\n",
+    "schema": {
+     "type": "string",
+     "pattern": "^@-?[0-9]+$"
+    },
+    "example": "@1814400000"
+   },
+   "Sunset": {
+    "description": "Present only once `/v1` is deprecated (RFC 8594 §3): HTTP-date after which `/v1` may stop\nanswering; at least 12 months after `Deprecation`.\n",
+    "schema": {
+     "type": "string"
+    },
+    "example": "Sat, 01 Jul 2028 00:00:00 GMT"
+   },
+   "DeprecationLink": {
+    "description": "Link to the migration guide, `rel=\"deprecation\"` (RFC 9745 §3). Present only once `/v1` is deprecated.",
+    "schema": {
+     "type": "string"
+    },
+    "example": "<https://api.example.com/docs/v1-deprecation>; rel=\"deprecation\"; type=\"text/html\""
+   },
+   "CacheControl": {
+    "description": "Always `no-store` on responses that carry application data (RFC 9111 §5.2.2.5): no cache\nmay store the response, because it holds personal and financial data.\n",
+    "schema": {
+     "type": "string",
+     "enum": [
+      "no-store"
+     ]
+    },
+    "example": "no-store"
+   },
+   "ETag": {
+    "description": "Strong ETag of the application version. Send it back as `If-Match`.",
+    "schema": {
+     "type": "string"
+    },
+    "example": "\"4\""
+   },
+   "IdempotentReplayed": {
+    "description": "Non-standard hint (vendor convention, e.g. Stripe; not in the Idempotency-Key draft):\n`true` when this response is a replay of an earlier call with the same key.\n",
+    "schema": {
+     "type": "string",
+     "enum": [
+      "true"
+     ]
+    }
+   },
+   "WWWAuthenticate": {
+    "description": "Required on every 401 (RFC 9110 §15.5.2). Bearer challenge per RFC 6750 §3, e.g.\n`Bearer realm=\"debit-card\"` or, for a bad token,\n`Bearer realm=\"debit-card\", error=\"invalid_token\"`. For step-up (RFC 9470 §3):\n`Bearer error=\"insufficient_user_authentication\", acr_values=\"urn:bank:acr:mfa\", max_age=300`.\n",
+    "schema": {
+     "type": "string"
+    },
+    "example": "Bearer realm=\"debit-card\", error=\"invalid_token\""
+   }
+  },
+  "schemas": {
+   "CreateApplicationRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "accountNumber",
+     "cardProductCode"
+    ],
+    "properties": {
+     "accountNumber": {
+      "description": "Savings or current account the card will be linked to; must belong to the caller.",
+      "type": "string",
+      "writeOnly": true,
+      "x-pii": true,
+      "pattern": "^[0-9]{10}$"
+     },
+     "cardProductCode": {
+      "type": "string",
+      "enum": [
+       "DEBIT_STANDARD",
+       "DEBIT_PLATINUM"
+      ]
+     }
+    }
+   },
+   "ApplicationStatus": {
+    "type": "string",
+    "x-extensible-enum": true,
+    "enum": [
+     "DRAFT",
+     "RISK_CHECKED",
+     "MARKET_CONDUCT_ACCEPTED",
+     "PDPA_CONSENT_ACCEPTED",
+     "DOPA_VERIFIED",
+     "CONFIRMED",
+     "REJECTED",
+     "CANCELLED",
+     "EXPIRED"
+    ]
+   },
+   "ActionName": {
+    "type": "string",
+    "x-extensible-enum": true,
+    "enum": [
+     "CHECK_RISK_LEVEL",
+     "ACCEPT_MARKET_CONDUCT",
+     "ACCEPT_PDPA_CONSENT",
+     "VERIFY_DOPA",
+     "CONFIRM",
+     "CANCEL"
+    ]
+   },
+   "ActionRequest": {
+    "description": "Envelope. `action` selects which `data` schema applies.",
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/CheckRiskLevelAction"
+     },
+     {
+      "$ref": "#/components/schemas/AcceptMarketConductAction"
+     },
+     {
+      "$ref": "#/components/schemas/AcceptPdpaConsentAction"
+     },
+     {
+      "$ref": "#/components/schemas/VerifyDopaAction"
+     },
+     {
+      "$ref": "#/components/schemas/ConfirmAction"
+     },
+     {
+      "$ref": "#/components/schemas/CancelAction"
+     }
+    ],
+    "discriminator": {
+     "propertyName": "action",
+     "mapping": {
+      "CHECK_RISK_LEVEL": "#/components/schemas/CheckRiskLevelAction",
+      "ACCEPT_MARKET_CONDUCT": "#/components/schemas/AcceptMarketConductAction",
+      "ACCEPT_PDPA_CONSENT": "#/components/schemas/AcceptPdpaConsentAction",
+      "VERIFY_DOPA": "#/components/schemas/VerifyDopaAction",
+      "CONFIRM": "#/components/schemas/ConfirmAction",
+      "CANCEL": "#/components/schemas/CancelAction"
+     }
+    }
+   },
+   "CheckRiskLevelAction": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "action"
+    ],
+    "properties": {
+     "action": {
+      "const": "CHECK_RISK_LEVEL"
+     },
+     "data": {
+      "description": "No input; the risk engine uses the customer profile.",
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 0
+     }
+    }
+   },
+   "AcceptMarketConductAction": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "action",
+     "data"
+    ],
+    "properties": {
+     "action": {
+      "const": "ACCEPT_MARKET_CONDUCT"
+     },
+     "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "documentId",
+       "documentVersion",
+       "documentDigest",
+       "accepted"
+      ],
+      "properties": {
+       "documentId": {
+        "description": "Market conduct disclosure (product facts and fees) shown to the customer; copy of `document.id`.",
+        "$ref": "#/components/schemas/DocumentId"
+       },
+       "documentVersion": {
+        "$ref": "#/components/schemas/DocumentVersion"
+       },
+       "documentDigest": {
+        "$ref": "#/components/schemas/DocumentDigest"
+       },
+       "accepted": {
+        "type": "boolean",
+        "const": true
+       }
+      }
+     }
+    }
+   },
+   "AcceptPdpaConsentAction": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "action",
+     "data"
+    ],
+    "properties": {
+     "action": {
+      "const": "ACCEPT_PDPA_CONSENT"
+     },
+     "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "documentId",
+       "documentVersion",
+       "documentDigest",
+       "purposes"
+      ],
+      "properties": {
+       "documentId": {
+        "description": "PDPA privacy notice and consent form shown to the customer; copy of `document.id`.",
+        "$ref": "#/components/schemas/DocumentId"
+       },
+       "documentVersion": {
+        "$ref": "#/components/schemas/DocumentVersion"
+       },
+       "documentDigest": {
+        "$ref": "#/components/schemas/DocumentDigest"
+       },
+       "purposes": {
+        "description": "One entry per purpose shown. Required purposes (e.g. `CARD_ISSUANCE`) must be\n`granted: true`; optional ones (e.g. `MARKETING`) may be `false`.\n",
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+         "$ref": "#/components/schemas/ConsentPurpose"
+        }
+       }
+      }
+     }
+    }
+   },
+   "DocumentId": {
+    "description": "Stable id of a customer-facing document, e.g. `MC-DEBIT-STANDARD`, `PDPA-NOTICE`.",
+    "type": "string",
+    "pattern": "^[A-Z0-9][A-Z0-9-]{1,63}$"
+   },
+   "DocumentVersion": {
+    "description": "Version of the document. Must be the current version for the card product, otherwise 400.",
+    "type": "string",
+    "maxLength": 32
+   },
+   "DocumentDigest": {
+    "description": "Lowercase hex SHA-256 (FIPS 180-4) of the exact document bytes the client displayed, as\npublished by the API for that document version. The server compares it with the digest\nof the current version; a mismatch gives 400 `invalid-payload` at this field, so the\nrecord proves which text the customer saw, not only which version number was sent.\n",
+    "type": "string",
+    "pattern": "^[0-9a-f]{64}$"
+   },
+   "StepEvidence": {
+    "description": "Recorded by the server on every step result, never taken from the client: through which\nchannel (from the OAuth client of the access token), by whom (the token subject) and by\nwhich request (its `Idempotency-Key`, which access logs also keep). With the step's own\n`…At` time this answers who did what, when, where and through which call. Kept for the\nretention period the bank defines.\n",
+    "type": "object",
+    "required": [
+     "channel",
+     "actor",
+     "requestId"
+    ],
+    "properties": {
+     "channel": {
+      "type": "string",
+      "x-extensible-enum": true,
+      "enum": [
+       "MOBILE_APP",
+       "INTERNET_BANKING",
+       "BRANCH"
+      ]
+     },
+     "actor": {
+      "description": "Customer id (token subject), or `system` for steps the server takes itself.",
+      "type": "string"
+     },
+     "requestId": {
+      "description": "The `Idempotency-Key` of the request that produced this result, without quotes.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_\\-:.]{8,128}$"
+     }
+    }
+   },
+   "ConsentPurpose": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "purposeCode",
+     "granted"
+    ],
+    "properties": {
+     "purposeCode": {
+      "type": "string",
+      "x-extensible-enum": true,
+      "enum": [
+       "CARD_ISSUANCE",
+       "MARKETING",
+       "THIRD_PARTY_SHARING"
+      ]
+     },
+     "granted": {
+      "type": "boolean"
+     }
+    }
+   },
+   "VerifyDopaAction": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "action",
+     "data"
+    ],
+    "properties": {
+     "action": {
+      "const": "VERIFY_DOPA"
+     },
+     "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "citizenId",
+       "laserCode",
+       "firstNameTh",
+       "lastNameTh",
+       "dateOfBirth"
+      ],
+      "properties": {
+       "citizenId": {
+        "description": "13-digit Thai citizen ID; the server also checks the check digit.",
+        "type": "string",
+        "pattern": "^[0-9]{13}$",
+        "writeOnly": true,
+        "x-pii": true
+       },
+       "laserCode": {
+        "description": "Laser code on the back of the ID card, without dashes (2 letters + 10 digits).",
+        "type": "string",
+        "pattern": "^[A-Z]{2}[0-9]{10}$",
+        "writeOnly": true,
+        "x-pii": true
+       },
+       "firstNameTh": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "writeOnly": true,
+        "x-pii": true
+       },
+       "lastNameTh": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "writeOnly": true,
+        "x-pii": true
+       },
+       "dateOfBirth": {
+        "description": "Gregorian ISO date; the server converts it for DOPA.",
+        "type": "string",
+        "format": "date",
+        "writeOnly": true,
+        "x-pii": true
+       }
+      }
+     }
+    }
+   },
+   "ConfirmAction": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "action",
+     "data"
+    ],
+    "properties": {
+     "action": {
+      "const": "CONFIRM"
+     },
+     "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "termsAccepted"
+      ],
+      "properties": {
+       "termsAccepted": {
+        "description": "Acceptance of the card terms and conditions shown on the summary screen.",
+        "type": "boolean",
+        "const": true
+       }
+      }
+     }
+    }
+   },
+   "CancelAction": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "action"
+    ],
+    "properties": {
+     "action": {
+      "const": "CANCEL"
+     },
+     "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "type": "string",
+        "maxLength": 500
+       }
+      }
+     }
+    }
+   },
+   "DebitCardApplication": {
+    "type": "object",
+    "required": [
+     "id",
+     "status",
+     "progress",
+     "accountNumberMasked",
+     "cardProductCode",
+     "steps",
+     "allowedActions",
+     "createdAt",
+     "updatedAt"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "status": {
+      "$ref": "#/components/schemas/ApplicationStatus"
+     },
+     "progress": {
+      "$ref": "#/components/schemas/Progress"
+     },
+     "accountNumberMasked": {
+      "type": "string",
+      "examples": [
+       "******7890"
+      ]
+     },
+     "cardProductCode": {
+      "type": "string"
+     },
+     "expiresAt": {
+      "description": "When the application expires if not finished (30 days after `createdAt`). Present only\nwhile the status is not final. See \"Retries and external checks\".\n",
+      "type": "string",
+      "format": "date-time"
+     },
+     "steps": {
+      "$ref": "#/components/schemas/StepResults"
+     },
+     "rejection": {
+      "description": "Present only when `status` is `REJECTED`.",
+      "$ref": "#/components/schemas/Rejection"
+     },
+     "allowedActions": {
+      "description": "Actions the caller can send now, computed from the status and the caller's role.",
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AllowedAction"
+      }
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "StepResults": {
+    "type": "object",
+    "description": "Results of completed steps; a step not done yet is absent.",
+    "properties": {
+     "riskCheck": {
+      "type": "object",
+      "required": [
+       "riskLevel",
+       "ruleSetVersion",
+       "checkedAt",
+       "evidence"
+      ],
+      "properties": {
+       "riskLevel": {
+        "type": "string",
+        "x-extensible-enum": true,
+        "enum": [
+         "LOW",
+         "MEDIUM",
+         "HIGH"
+        ]
+       },
+       "ruleSetVersion": {
+        "description": "Version of the risk rules or model that produced `riskLevel`, so the decision can be explained later.",
+        "type": "string"
+       },
+       "checkedAt": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "evidence": {
+        "$ref": "#/components/schemas/StepEvidence"
+       }
+      }
+     },
+     "marketConduct": {
+      "type": "object",
+      "required": [
+       "documentId",
+       "documentVersion",
+       "documentDigest",
+       "acceptedAt",
+       "evidence"
+      ],
+      "properties": {
+       "documentId": {
+        "$ref": "#/components/schemas/DocumentId"
+       },
+       "documentVersion": {
+        "$ref": "#/components/schemas/DocumentVersion"
+       },
+       "documentDigest": {
+        "$ref": "#/components/schemas/DocumentDigest"
+       },
+       "acceptedAt": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "evidence": {
+        "$ref": "#/components/schemas/StepEvidence"
+       }
+      }
+     },
+     "pdpaConsent": {
+      "type": "object",
+      "required": [
+       "documentId",
+       "documentVersion",
+       "documentDigest",
+       "purposes",
+       "acceptedAt",
+       "evidence"
+      ],
+      "properties": {
+       "documentId": {
+        "$ref": "#/components/schemas/DocumentId"
+       },
+       "documentVersion": {
+        "$ref": "#/components/schemas/DocumentVersion"
+       },
+       "documentDigest": {
+        "$ref": "#/components/schemas/DocumentDigest"
+       },
+       "purposes": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/ConsentPurpose"
+        }
+       },
+       "acceptedAt": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "evidence": {
+        "$ref": "#/components/schemas/StepEvidence"
+       }
+      }
+     },
+     "dopa": {
+      "type": "object",
+      "required": [
+       "result",
+       "attemptsRemaining",
+       "checkedAt",
+       "evidence"
+      ],
+      "properties": {
+       "result": {
+        "type": "string",
+        "x-extensible-enum": true,
+        "enum": [
+         "MATCHED",
+         "NOT_MATCHED"
+        ]
+       },
+       "citizenIdMasked": {
+        "type": "string",
+        "examples": [
+         "x-xxxx-xxxxx-45-8"
+        ]
+       },
+       "attemptsRemaining": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3
+       },
+       "referenceId": {
+        "description": "Transaction reference returned by DOPA, if it gives one (not confirmed).",
+        "type": "string"
+       },
+       "checkedAt": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "evidence": {
+        "$ref": "#/components/schemas/StepEvidence"
+       }
+      }
+     },
+     "confirmation": {
+      "type": "object",
+      "required": [
+       "confirmedAt",
+       "evidence"
+      ],
+      "properties": {
+       "confirmedAt": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "evidence": {
+        "$ref": "#/components/schemas/StepEvidence"
+       }
+      }
+     }
+    }
+   },
+   "Rejection": {
+    "type": "object",
+    "required": [
+     "reasonCode",
+     "rejectedAt"
+    ],
+    "properties": {
+     "reasonCode": {
+      "type": "string",
+      "x-extensible-enum": true,
+      "enum": [
+       "HIGH_RISK",
+       "DOPA_ATTEMPTS_EXCEEDED"
+      ]
+     },
+     "rejectedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "AllowedAction": {
+    "description": "One action the caller can send now. When the action needs the customer to read a\ndocument (`ACCEPT_MARKET_CONDUCT`, `ACCEPT_PDPA_CONSENT`), `document` says which one to\ndisplay and the values to echo back in `data`, so the client never hard-codes versions.\n",
+    "type": "object",
+    "required": [
+     "action",
+     "method",
+     "href"
+    ],
+    "properties": {
+     "action": {
+      "$ref": "#/components/schemas/ActionName"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "POST"
+      ]
+     },
+     "href": {
+      "type": "string",
+      "format": "uri-reference"
+     },
+     "document": {
+      "$ref": "#/components/schemas/DocumentRef"
+     },
+     "stepUp": {
+      "$ref": "#/components/schemas/StepUp"
+     }
+    }
+   },
+   "StepUp": {
+    "description": "Present when the action needs a stronger or fresher login (RFC 9470). Log in with\n`acrValues` within the last `maxAge` seconds before sending it, or expect 401 `step-up-required`.\n",
+    "type": "object",
+    "required": [
+     "acrValues",
+     "maxAge"
+    ],
+    "properties": {
+     "acrValues": {
+      "type": "string",
+      "examples": [
+       "urn:bank:acr:mfa"
+      ]
+     },
+     "maxAge": {
+      "type": "integer",
+      "minimum": 1,
+      "examples": [
+       300
+      ]
+     }
+    }
+   },
+   "DocumentRef": {
+    "description": "The exact document the customer must see before the action. Display the bytes served at\n`href` (`text/html`), then send `id`, `version` and `sha256` back as `documentId`,\n`documentVersion` and `documentDigest`. The server checks\nthe digest, so a stale cached copy gives 400 instead of a silently wrong record.\n",
+    "type": "object",
+    "required": [
+     "id",
+     "version",
+     "sha256",
+     "href"
+    ],
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/DocumentId"
+     },
+     "version": {
+      "$ref": "#/components/schemas/DocumentVersion"
+     },
+     "sha256": {
+      "$ref": "#/components/schemas/DocumentDigest"
+     },
+     "href": {
+      "description": "Where to fetch the document; `GET /documents/{documentId}/{documentVersion}` in this spec.",
+      "type": "string",
+      "format": "uri-reference"
+     }
+    }
+   },
+   "Progress": {
+    "description": "Position in the flow, for a progress bar. Derived from `status`.",
+    "type": "object",
+    "required": [
+     "completedSteps",
+     "totalSteps"
+    ],
+    "properties": {
+     "completedSteps": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "totalSteps": {
+      "description": "5 today; may grow when a step is added (see \"Compatibility and versioning\").",
+      "type": "integer",
+      "minimum": 1
+     }
+    }
+   },
+   "Problem": {
+    "description": "RFC 9457 problem details. `errors`, `currentStatus` and `allowedActions` are extension\nmembers (RFC 9457 §3.2); clients must ignore extension members they don't know.\n",
+    "type": "object",
+    "required": [
+     "type",
+     "title",
+     "status"
+    ],
+    "properties": {
+     "type": {
+      "type": "string",
+      "format": "uri",
+      "description": "Stable identifier; clients switch on this, not on `detail` (RFC 9457 §3.1.1). In\nproduction each type URI should resolve to a page that explains the problem (§4);\n`api.example.com` is a placeholder.\n"
+     },
+     "title": {
+      "type": "string"
+     },
+     "status": {
+      "description": "Same value as the HTTP status code (RFC 9457 §3.1.2).",
+      "type": "integer",
+      "minimum": 400,
+      "maximum": 599
+     },
+     "detail": {
+      "type": "string"
+     },
+     "instance": {
+      "type": "string",
+      "format": "uri-reference"
+     },
+     "errors": {
+      "description": "Field errors for `invalid-payload`.",
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "pointer",
+        "detail"
+       ],
+       "properties": {
+        "pointer": {
+         "description": "JSON Pointer into the request body, e.g. `/data/citizenId`.",
+         "type": "string"
+        },
+        "detail": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "currentStatus": {
+      "description": "For `action-not-allowed`.",
+      "$ref": "#/components/schemas/ApplicationStatus"
+     },
+     "allowedActions": {
+      "description": "For `action-not-allowed`.",
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ActionName"
+      }
+     }
+    }
+   }
+  },
+  "responses": {
+   "BadRequest": {
+    "description": "`invalid-payload` (field errors with `pointer`), `unknown-action`, `idempotency-key-missing` or `invalid-idempotency-key`.\n",
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "examples": {
+       "invalidPayload": {
+        "value": {
+         "type": "https://api.example.com/problems/invalid-payload",
+         "title": "Invalid action data",
+         "status": 400,
+         "detail": "The data for VERIFY_DOPA is invalid.",
+         "errors": [
+          {
+           "pointer": "/data/citizenId",
+           "detail": "must match \"^[0-9]{13}$\""
+          }
+         ]
+        }
+       },
+       "unknownField": {
+        "summary": "A field that belongs to another action",
+        "value": {
+         "type": "https://api.example.com/problems/invalid-payload",
+         "title": "Invalid action data",
+         "status": 400,
+         "detail": "The data for ACCEPT_MARKET_CONDUCT is invalid.",
+         "errors": [
+          {
+           "pointer": "/data/citizenId",
+           "detail": "Unrecognized field \"citizenId\""
+          }
+         ]
+        }
+       },
+       "unknownAction": {
+        "value": {
+         "type": "https://api.example.com/problems/unknown-action",
+         "title": "Unknown action",
+         "status": 400,
+         "detail": "Action \"APPROVE\" does not exist."
+        }
+       },
+       "idempotencyKeyMissing": {
+        "summary": "Idempotency-Key header missing (draft §2.7)",
+        "value": {
+         "type": "https://api.example.com/problems/idempotency-key-missing",
+         "title": "Idempotency-Key required",
+         "status": 400,
+         "detail": "Send an Idempotency-Key header, e.g. Idempotency-Key: \"<uuid>\". See the type URI for details."
+        }
+       },
+       "invalidIdempotencyKey": {
+        "summary": "Idempotency-Key not a quoted string of 8–128 allowed characters",
+        "value": {
+         "type": "https://api.example.com/problems/invalid-idempotency-key",
+         "title": "Invalid Idempotency-Key",
+         "status": 400
+        }
+       }
+      }
+     }
+    }
+   },
+   "Unauthorized": {
+    "description": "Missing or invalid access token (`unauthorized`), or a token too weak or too old for a\nsensitive action (`step-up-required`, RFC 9470). Always carries `WWW-Authenticate`\n(RFC 9110 §15.5.2, RFC 6750 §3); for step-up it has `error=\"insufficient_user_authentication\"`\nwith `acr_values` and `max_age`.\n",
+    "headers": {
+     "WWW-Authenticate": {
+      "$ref": "#/components/headers/WWWAuthenticate"
+     }
+    },
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "examples": {
+       "unauthorized": {
+        "value": {
+         "type": "https://api.example.com/problems/unauthorized",
+         "title": "Unauthorized",
+         "status": 401
+        }
+       },
+       "stepUpRequired": {
+        "summary": "WWW-Authenticate: Bearer error=\"insufficient_user_authentication\", acr_values=\"urn:bank:acr:mfa\", max_age=300",
+        "value": {
+         "type": "https://api.example.com/problems/step-up-required",
+         "title": "Stronger authentication required",
+         "status": 401,
+         "detail": "CONFIRM needs a multi-factor login from the last 5 minutes. Log in again and resend the same request."
+        }
+       }
+      }
+     }
+    }
+   },
+   "Forbidden": {
+    "description": "The caller's role may not perform this action (`forbidden-action`).",
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "example": {
+       "type": "https://api.example.com/problems/forbidden-action",
+       "title": "Action not permitted for your role",
+       "status": 403
+      }
+     }
+    }
+   },
+   "NotFound": {
+    "description": "No such application, or it belongs to another customer.",
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "example": {
+       "type": "https://api.example.com/problems/not-found",
+       "title": "Application not found",
+       "status": 404
+      }
+     }
+    }
+   },
+   "ActionNotAllowed": {
+    "description": "`action-not-allowed`: the action is not allowed in the current status (e.g. skipping a step).\n`idempotency-request-in-progress`: a request with the same `Idempotency-Key` is still being\nprocessed (Idempotency-Key draft §2.6); retry later with the same key.\n",
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "examples": {
+       "actionNotAllowed": {
+        "value": {
+         "type": "https://api.example.com/problems/action-not-allowed",
+         "title": "Action not allowed in current status",
+         "status": 409,
+         "detail": "VERIFY_DOPA is not allowed when status is RISK_CHECKED.",
+         "currentStatus": "RISK_CHECKED",
+         "allowedActions": [
+          "ACCEPT_MARKET_CONDUCT",
+          "CANCEL"
+         ]
+        }
+       },
+       "requestInProgress": {
+        "value": {
+         "type": "https://api.example.com/problems/idempotency-request-in-progress",
+         "title": "A request with this Idempotency-Key is still being processed",
+         "status": 409
+        }
+       }
+      }
+     }
+    }
+   },
+   "RequestInProgress": {
+    "description": "A request with the same `Idempotency-Key` is still being processed (Idempotency-Key draft §2.6).",
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "example": {
+       "type": "https://api.example.com/problems/idempotency-request-in-progress",
+       "title": "A request with this Idempotency-Key is still being processed",
+       "status": 409
+      }
+     }
+    }
+   },
+   "PreconditionFailed": {
+    "description": "`If-Match` does not match the current version. Re-read the application and retry.",
+    "headers": {
+     "ETag": {
+      "$ref": "#/components/headers/ETag"
+     }
+    },
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "example": {
+       "type": "https://api.example.com/problems/precondition-failed",
+       "title": "Application was changed",
+       "status": 412,
+       "detail": "If-Match \"2\" does not match current version \"3\". Read the application and retry with the new ETag."
+      }
+     }
+    }
+   },
+   "PreconditionRequired": {
+    "description": "`If-Match` header is missing.",
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "example": {
+       "type": "https://api.example.com/problems/precondition-required",
+       "title": "If-Match required",
+       "status": 428,
+       "detail": "This request must be conditional. Read the application, then send its ETag in If-Match, e.g. If-Match: \"3\"."
+      }
+     }
+    }
+   },
+   "IdempotencyKeyReused": {
+    "description": "The `Idempotency-Key` was already used with a different request body.",
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "example": {
+       "type": "https://api.example.com/problems/idempotency-key-reused",
+       "title": "Idempotency-Key reused with a different request",
+       "status": 422
+      }
+     }
+    }
+   },
+   "DependencyUnavailable": {
+    "description": "The risk engine or DOPA did not answer within its time budget, or its circuit breaker is\nopen. Nothing changed and no DOPA attempt was counted. This response is not stored under the\n`Idempotency-Key`: retry after `Retry-After` seconds with the same key and `If-Match`.\n",
+    "headers": {
+     "Retry-After": {
+      "description": "Delay in seconds before retrying (RFC 9110 §10.2.3, delay-seconds form).",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "example": 5
+     },
+     "Cache-Control": {
+      "$ref": "#/components/headers/CacheControl"
+     }
+    },
+    "content": {
+     "application/problem+json": {
+      "schema": {
+       "$ref": "#/components/schemas/Problem"
+      },
+      "example": {
+       "type": "https://api.example.com/problems/dependency-unavailable",
+       "title": "Verification service unavailable",
+       "status": 503,
+       "detail": "DOPA did not respond within 5 seconds. Nothing changed; retry with the same Idempotency-Key."
+      }
+     }
+    }
+   }
+  },
+  "examples": {
+   "DraftApplication": {
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "DRAFT",
+     "progress": {
+      "completedSteps": 0,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "expiresAt": "2027-01-15T09:00:00Z",
+     "steps": {},
+     "allowedActions": [
+      {
+       "action": "CHECK_RISK_LEVEL",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      },
+      {
+       "action": "CANCEL",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      }
+     ],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2026-12-16T09:00:00Z"
+    }
+   },
+   "RiskCheckedApplication": {
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "RISK_CHECKED",
+     "progress": {
+      "completedSteps": 1,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "expiresAt": "2027-01-15T09:00:00Z",
+     "steps": {
+      "riskCheck": {
+       "riskLevel": "LOW",
+       "ruleSetVersion": "RISK-2026.2",
+       "checkedAt": "2026-12-16T09:00:05Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+       }
+      }
+     },
+     "allowedActions": [
+      {
+       "action": "ACCEPT_MARKET_CONDUCT",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+       "document": {
+        "id": "MC-DEBIT-STANDARD",
+        "version": "2026.03",
+        "sha256": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+        "href": "/v1/documents/MC-DEBIT-STANDARD/2026.03"
+       }
+      },
+      {
+       "action": "CANCEL",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      }
+     ],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2026-12-16T09:00:05Z"
+    }
+   },
+   "MarketConductAcceptedApplication": {
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "MARKET_CONDUCT_ACCEPTED",
+     "progress": {
+      "completedSteps": 2,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "expiresAt": "2027-01-15T09:00:00Z",
+     "steps": {
+      "riskCheck": {
+       "riskLevel": "LOW",
+       "ruleSetVersion": "RISK-2026.2",
+       "checkedAt": "2026-12-16T09:00:05Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+       }
+      },
+      "marketConduct": {
+       "documentId": "MC-DEBIT-STANDARD",
+       "documentVersion": "2026.03",
+       "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+       "acceptedAt": "2026-12-16T09:01:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+       }
+      }
+     },
+     "allowedActions": [
+      {
+       "action": "ACCEPT_PDPA_CONSENT",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+       "document": {
+        "id": "PDPA-NOTICE",
+        "version": "2026.01",
+        "sha256": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
+        "href": "/v1/documents/PDPA-NOTICE/2026.01"
+       }
+      },
+      {
+       "action": "CANCEL",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      }
+     ],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2026-12-16T09:01:00Z"
+    }
+   },
+   "ExpiredApplication": {
+    "summary": "Abandoned after step 2; expired 30 days after creation",
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "EXPIRED",
+     "progress": {
+      "completedSteps": 2,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "steps": {
+      "riskCheck": {
+       "riskLevel": "LOW",
+       "ruleSetVersion": "RISK-2026.2",
+       "checkedAt": "2026-12-16T09:00:05Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+       }
+      },
+      "marketConduct": {
+       "documentId": "MC-DEBIT-STANDARD",
+       "documentVersion": "2026.03",
+       "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+       "acceptedAt": "2026-12-16T09:01:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+       }
+      }
+     },
+     "allowedActions": [],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2027-01-15T09:00:00Z"
+    }
+   },
+   "RejectedHighRiskApplication": {
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "REJECTED",
+     "progress": {
+      "completedSteps": 1,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "steps": {
+      "riskCheck": {
+       "riskLevel": "HIGH",
+       "ruleSetVersion": "RISK-2026.2",
+       "checkedAt": "2026-12-16T09:00:05Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+       }
+      }
+     },
+     "rejection": {
+      "reasonCode": "HIGH_RISK",
+      "rejectedAt": "2026-12-16T09:00:05Z"
+     },
+     "allowedActions": [],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2026-12-16T09:00:05Z"
+    }
+   },
+   "DopaMismatchApplication": {
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "PDPA_CONSENT_ACCEPTED",
+     "progress": {
+      "completedSteps": 3,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "expiresAt": "2027-01-15T09:00:00Z",
+     "steps": {
+      "riskCheck": {
+       "riskLevel": "LOW",
+       "ruleSetVersion": "RISK-2026.2",
+       "checkedAt": "2026-12-16T09:00:05Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+       }
+      },
+      "marketConduct": {
+       "documentId": "MC-DEBIT-STANDARD",
+       "documentVersion": "2026.03",
+       "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+       "acceptedAt": "2026-12-16T09:01:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+       }
+      },
+      "pdpaConsent": {
+       "documentId": "PDPA-NOTICE",
+       "documentVersion": "2026.01",
+       "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
+       "purposes": [
+        {
+         "purposeCode": "CARD_ISSUANCE",
+         "granted": true
+        },
+        {
+         "purposeCode": "MARKETING",
+         "granted": false
+        }
+       ],
+       "acceptedAt": "2026-12-16T09:02:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b73"
+       }
+      },
+      "dopa": {
+       "result": "NOT_MATCHED",
+       "citizenIdMasked": "x-xxxx-xxxxx-45-8",
+       "attemptsRemaining": 2,
+       "checkedAt": "2026-12-16T09:03:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b74"
+       }
+      }
+     },
+     "allowedActions": [
+      {
+       "action": "VERIFY_DOPA",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+       "stepUp": {
+        "acrValues": "urn:bank:acr:mfa",
+        "maxAge": 300
+       }
+      },
+      {
+       "action": "CANCEL",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      }
+     ],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2026-12-16T09:03:00Z"
+    }
+   },
+   "DopaVerifiedApplication": {
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "DOPA_VERIFIED",
+     "progress": {
+      "completedSteps": 4,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "expiresAt": "2027-01-15T09:00:00Z",
+     "steps": {
+      "riskCheck": {
+       "riskLevel": "LOW",
+       "ruleSetVersion": "RISK-2026.2",
+       "checkedAt": "2026-12-16T09:00:05Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+       }
+      },
+      "marketConduct": {
+       "documentId": "MC-DEBIT-STANDARD",
+       "documentVersion": "2026.03",
+       "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+       "acceptedAt": "2026-12-16T09:01:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+       }
+      },
+      "pdpaConsent": {
+       "documentId": "PDPA-NOTICE",
+       "documentVersion": "2026.01",
+       "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
+       "purposes": [
+        {
+         "purposeCode": "CARD_ISSUANCE",
+         "granted": true
+        },
+        {
+         "purposeCode": "MARKETING",
+         "granted": false
+        }
+       ],
+       "acceptedAt": "2026-12-16T09:02:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b73"
+       }
+      },
+      "dopa": {
+       "result": "MATCHED",
+       "citizenIdMasked": "x-xxxx-xxxxx-45-8",
+       "attemptsRemaining": 2,
+       "checkedAt": "2026-12-16T09:04:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b75"
+       }
+      }
+     },
+     "allowedActions": [
+      {
+       "action": "CONFIRM",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions",
+       "stepUp": {
+        "acrValues": "urn:bank:acr:mfa",
+        "maxAge": 300
+       }
+      },
+      {
+       "action": "CANCEL",
+       "method": "POST",
+       "href": "/v1/debit-card-applications/6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11/actions"
+      }
+     ],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2026-12-16T09:04:00Z"
+    }
+   },
+   "ConfirmedApplication": {
+    "value": {
+     "id": "6f1c2a7e-3b0d-4c8e-9a51-2d7f0e4b9c11",
+     "status": "CONFIRMED",
+     "progress": {
+      "completedSteps": 5,
+      "totalSteps": 5
+     },
+     "accountNumberMasked": "******7890",
+     "cardProductCode": "DEBIT_STANDARD",
+     "steps": {
+      "riskCheck": {
+       "riskLevel": "LOW",
+       "ruleSetVersion": "RISK-2026.2",
+       "checkedAt": "2026-12-16T09:00:05Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b71"
+       }
+      },
+      "marketConduct": {
+       "documentId": "MC-DEBIT-STANDARD",
+       "documentVersion": "2026.03",
+       "documentDigest": "733c528f1dd7ee1077eef7cbbaa99117db616788b843a96647078af9c056e9c6",
+       "acceptedAt": "2026-12-16T09:01:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b72"
+       }
+      },
+      "pdpaConsent": {
+       "documentId": "PDPA-NOTICE",
+       "documentVersion": "2026.01",
+       "documentDigest": "20eb5018ea99efe2f2fe900f467536d646b398436a640da6c40f50a7a70300d9",
+       "purposes": [
+        {
+         "purposeCode": "CARD_ISSUANCE",
+         "granted": true
+        },
+        {
+         "purposeCode": "MARKETING",
+         "granted": false
+        }
+       ],
+       "acceptedAt": "2026-12-16T09:02:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b73"
+       }
+      },
+      "dopa": {
+       "result": "MATCHED",
+       "citizenIdMasked": "x-xxxx-xxxxx-45-8",
+       "attemptsRemaining": 2,
+       "checkedAt": "2026-12-16T09:04:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b75"
+       }
+      },
+      "confirmation": {
+       "confirmedAt": "2026-12-16T09:05:00Z",
+       "evidence": {
+        "channel": "MOBILE_APP",
+        "actor": "cust-001",
+        "requestId": "0b6b2f6e-6a1d-4d0c-8c1e-6f3f2d1a9b76"
+       }
+      }
+     },
+     "allowedActions": [],
+     "createdAt": "2026-12-16T09:00:00Z",
+     "updatedAt": "2026-12-16T09:05:00Z"
+    }
+   }
+  }
+ }
+}

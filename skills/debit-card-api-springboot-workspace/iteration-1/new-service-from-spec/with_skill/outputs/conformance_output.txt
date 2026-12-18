@@ -1,0 +1,108 @@
+--- auth
+PASS no token -> 401 unauthorized
+PASS 401 carries WWW-Authenticate: Bearer
+PASS bad signature -> 401 with error="invalid_token"
+PASS token from an unknown OAuth client (no channel) -> 401 invalid_token
+--- create
+PASS create without Idempotency-Key -> 400
+PASS unquoted Idempotency-Key -> 400 invalid-idempotency-key
+PASS unknown body field -> 400 with pointer /extra
+PASS bad account number -> 400 at /accountNumber
+PASS error detail does not echo the account number
+PASS account not owned by caller -> 400 at /accountNumber
+PASS non-customer role -> 403 forbidden-action
+PASS create -> 201
+PASS new application is DRAFT, progress 0/5
+PASS Location points to the application
+PASS create returns a strong ETag
+PASS account number is masked as ******7890
+PASS DRAFT allows CHECK_RISK_LEVEL then CANCEL
+PASS expiresAt = createdAt + 30 days
+PASS allowedActions[].href is the actions URI
+PASS create replay with same key -> same 201 + Idempotent-Replayed
+PASS same key, different create body -> 422
+PASS Idempotency-Key is scoped to the caller
+--- read
+PASS GET returns the application and the same ETag
+PASS another customer's application -> 404 (not 403)
+PASS unknown id -> 404 not-found
+PASS non-UUID id -> 404 not-found
+--- guards
+PASS no If-Match -> 428
+PASS weak If-Match never matches -> 412 with current ETag
+PASS stale If-Match -> 412 precondition-failed
+PASS unknown action -> 400 unknown-action
+PASS field in data of an action without input -> 400 /data/x
+PASS unknown envelope member -> 400 /foo
+PASS field of another action -> 400 /data/citizenId
+PASS check order: data (400) before Idempotency-Key
+PASS skipping a step -> 409 with currentStatus and allowedActions
+PASS CONFIRM without MFA -> 401 step-up-required
+PASS step-up 401 carries the RFC 9470 challenge
+PASS MFA login older than max_age -> 401 step-up-required
+PASS check order: unknown action (400) before step-up
+PASS check order: step-up (401) before role (403)
+PASS role may not act -> 403 forbidden-action
+PASS action on another customer's application -> 404
+PASS cancel reason over 500 chars -> 400 /data/reason
+--- happy
+PASS CHECK_RISK_LEVEL without data (counts as {}) -> 200
+PASS risk check recorded with ruleSetVersion
+PASS riskCheck evidence = token subject, channel, Idempotency-Key
+PASS ETag changes after a state change
+PASS next step first with its document, CANCEL last
+PASS document href -> 200 text/html
+PASS document bytes hash to allowedActions[].document.sha256
+PASS document ETag is the quoted hex SHA-256
+PASS document Repr-Digest (RFC 9530) matches the bytes
+PASS document Cache-Control is public, max-age=31536000, immutable
+PASS document without a token -> 401
+PASS unknown document version -> 404
+PASS wrong document digest -> 400 /data/documentDigest
+PASS accepted=false -> 400 /data/accepted
+PASS ACCEPT_MARKET_CONDUCT -> 200
+PASS market conduct records document id, version, digest and evidence
+PASS required purpose not granted -> 400 /data/purposes
+PASS purpose listed twice -> 400 /data/purposes
+PASS unknown purpose -> 400 /data/purposes/0/purposeCode
+PASS ACCEPT_PDPA_CONSENT -> 200
+PASS PDPA purposes recorded as sent
+PASS VERIFY_DOPA is advertised with its stepUp hint
+PASS citizen id with a wrong check digit -> 400 /data/citizenId
+PASS error does not echo the citizen id
+PASS bad date -> 400 /data/dateOfBirth without echoing the value
+PASS DOPA mismatch is a business result -> 200
+PASS mismatch keeps the status and uses one attempt
+PASS a mismatch still changes the ETag
+PASS VERIFY_DOPA with MFA -> 200
+PASS DOPA verified; citizen id only masked (x-xxxx-xxxxx-45-8)
+PASS same key + same body -> identical replay with Idempotent-Replayed
+PASS key order does not change the fingerprint
+PASS same key, different body -> 422
+PASS CONFIRM with MFA -> 200
+PASS CONFIRMED: progress 5/5, no actions, no expiresAt, evidence recorded
+PASS action on a final application -> 409 with empty allowedActions
+PASS a final 4xx is stored and replayed under its key
+--- rejections
+PASS high-risk risk check -> 200
+PASS HIGH risk -> REJECTED / HIGH_RISK, final
+PASS third DOPA mismatch -> REJECTED / DOPA_ATTEMPTS_EXCEEDED
+--- dependency
+PASS risk engine too slow -> 503 dependency-unavailable
+PASS 503 has Retry-After in seconds
+PASS server answers within its 8 s budget
+PASS after 503 nothing changed (status and ETag)
+PASS 503 is not stored: same key runs again -> 200
+--- in_progress
+PASS same key while the first call runs -> 409 in-progress
+PASS the first call completes
+PASS after it completes, the same key replays
+--- cancel
+PASS CANCEL from DRAFT -> 200
+PASS CANCELLED is final
+PASS If-Match: * matches, then status check -> 409
+--- global
+PASS Deprecation/Sunset/Link present on every 2xx (deprecation enabled)
+
+95 passed, 0 failed, 0 warnings
+CONFORMANCE OK

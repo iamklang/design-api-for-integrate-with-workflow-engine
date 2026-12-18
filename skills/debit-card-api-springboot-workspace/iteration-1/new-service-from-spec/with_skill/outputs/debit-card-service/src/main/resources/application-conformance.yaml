@@ -1,0 +1,8 @@
+# Local test profile used by tests and scripts/conformance.py. Never enable in a shared environment.
+debitcard:
+  stubs:
+    enabled: true
+  security:
+    test-hmac-secret: conformance-secret-0123456789abcdef-0123456789
+  deprecation:
+    enabled: true
